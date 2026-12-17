@@ -2,11 +2,9 @@
 
 A personal dashboard app for an Android car head unit: music, weather, compass, speed and trip, using the head unit's own GPS and internet.
 
-Install or update it with [Obtainium](https://github.com/ImranR98/Obtainium): add this address and choose **Direct APK Link** as the source if asked.
+Install **AlvezDash.apk** once, for example from a USB stick. After that, use **Setup > Check for updates** inside the app.
 
-    https://raw.githubusercontent.com/bearybear59/alvez-dash/main/AlvezDash.apk
-
-Current version: 1.1
+Current version: 1.2
 
 Unofficial and made for one car. Not connected with Wuling. Set it up only while parked, and check that the reverse camera still appears before driving with it.
 

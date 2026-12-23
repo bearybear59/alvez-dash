@@ -10,7 +10,7 @@
   /* perspective stage, oversized so tilt/rotate never reveals edges */
   #stage{position:absolute;left:50%;top:62%;width:260%;height:260%;transform:translate(-50%,-50%);perspective:520px}
   #rot{position:absolute;inset:0;transform-origin:50% 50%}
-  #map{position:absolute;inset:0;background:#0a0f16;filter:brightness(0.82) contrast(1.05)}
+  #map{position:absolute;inset:0;background:#0a0f16;filter:invert(0.93) hue-rotate(180deg) grayscale(0.85) brightness(0.92) contrast(0.9) saturate(0.6)}
   #car{position:absolute;left:50%;top:62%;transform:translate(-50%,-50%);z-index:10;pointer-events:none}
   #car svg{filter:drop-shadow(0 0 8px rgba(50,198,255,.9))}
   #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(92,110,128,.9);z-index:11;pointer-events:none}
@@ -31,7 +31,7 @@
   var map = L.map('map',{zoomControl:false,attributionControl:false,dragging:false,keyboard:false,
     scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,touchZoom:false,
     fadeAnimation:false,zoomAnimation:false,inertia:false,zoomSnap:0.25});
-  var tiles = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:16});
+  var tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,maxNativeZoom:19});
   tiles.on('load', function(){ document.getElementById('msg').style.display='none'; });
   tiles.on('tileerror', function(){ var m=document.getElementById('msg'); m.style.display='flex'; m.textContent='map offline — connect hotspot'; });
   tiles.addTo(map);

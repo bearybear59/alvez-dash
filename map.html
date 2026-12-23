@@ -42,15 +42,22 @@
       var layers = map.getStyle().layers || [];
       layers.forEach(function(l){
         if(l.type==='symbol'){ try{ map.removeLayer(l.id); }catch(e){} return; }   // drop all text/icons
+        var id=l.id||'';
         try{
-          if(l.type==='background') map.setPaintProperty(l.id,'background-color','#0c1119');
+          if(l.type==='background') map.setPaintProperty(id,'background-color','#0b0f17');
           if(l.type==='fill'){
-            map.setPaintProperty(l.id,'fill-color', /water/i.test(l.id)?'#0f1a2b':'#141a24');
-            map.setPaintProperty(l.id,'fill-opacity',0.9);
+            if(/water/i.test(id)) map.setPaintProperty(id,'fill-color','#0e1826');
+            else if(/building/i.test(id)){ map.setPaintProperty(id,'fill-color','#1c2532'); map.setPaintProperty(id,'fill-opacity',0.95); }
+            else map.setPaintProperty(id,'fill-color','#121823');
           }
-          if(l.type==='fill-extrusion'){ map.setPaintProperty(l.id,'fill-extrusion-color','#1b232e'); }
+          if(l.type==='fill-extrusion'){ map.setPaintProperty(id,'fill-extrusion-color','#1e2836'); map.setPaintProperty(id,'fill-extrusion-opacity',0.9); }
           if(l.type==='line'){
-            map.setPaintProperty(l.id,'line-color', /motorway|trunk|primary/i.test(l.id)?'#3a4654':'#2a3340');
+            var major=/motorway|trunk|primary/i.test(id), mid=/secondary|tertiary/i.test(id);
+            map.setPaintProperty(id,'line-color', major?'#556676':(mid?'#3f4c5c':'#303a48'));
+            map.setPaintProperty(id,'line-width', major
+              ? ['interpolate',['linear'],['zoom'],12,3,16,8,19,18]
+              : mid ? ['interpolate',['linear'],['zoom'],12,2,16,6,19,13]
+                    : ['interpolate',['linear'],['zoom'],13,1.5,16,4,19,9]);
           }
         }catch(e){}
       });
@@ -59,16 +66,17 @@
   map.on('load', function(){ document.getElementById('msg').style.display='none'; restyle(); });
   map.on('error', function(e){ show('map offline — turn on hotspot for the first test'); });
 
-  // Android bridge
+  // Android bridge — glide to each new fix so motion is smooth, not steppy.
   window.setPos = function(lat,lng,bearing){
     if(lat==null||lng==null) return;
-    map.jumpTo({ center:[lng,lat], zoom:ZOOM, pitch:PITCH, bearing:(bearing==null||isNaN(bearing)||bearing<0)?map.getBearing():bearing });
+    var b = (bearing==null||isNaN(bearing)||bearing<0)?map.getBearing():bearing;
+    map.easeTo({ center:[lng,lat], zoom:ZOOM, pitch:PITCH, bearing:b, duration:1000, easing:function(t){return t;} });
   };
 
   // Demo motion for browser/no-GPS; the app calls setPos() instead.
   var pts=[[106.8451,-6.2180],[106.8457,-6.2171],[106.8462,-6.2162],[106.8470,-6.2154],[106.8479,-6.2147]];
   var i=0,f=0, demo=setInterval(function(){
-    if(window.__gps){clearInterval(demo);return;}   // stop demo once real GPS arrives
+    if(window.__gps){clearInterval(demo);return;}
     f+=0.02; if(f>=1){f=0;i=(i+1)%(pts.length-1);}
     var a=pts[i],b=pts[i+1];
     var lat=a[1]+(b[1]-a[1])*f, lng=a[0]+(b[0]-a[0])*f;

@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><meta charset=utf-8></head><body style="background:#111;color:#0f0;font:28px system-ui">
+<div id=o>checking…</div>
+<script>
+try{
+ var c=document.createElement('canvas');
+ var gl=c.getContext('webgl2'); var v='webgl2';
+ if(!gl){gl=c.getContext('webgl')||c.getContext('experimental-webgl');v='webgl1';}
+ if(gl){var dbg=gl.getExtension('WEBGL_debug_renderer_info');var r=dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):'?';
+   document.getElementById('o').textContent='WEBGL OK ('+v+') renderer='+r;}
+ else document.getElementById('o').textContent='NO WEBGL';
+}catch(e){document.getElementById('o').textContent='ERR '+e;}
+</script></body></html>

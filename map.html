@@ -55,9 +55,9 @@
             var major=/motorway|trunk|primary/i.test(id), mid=/secondary|tertiary/i.test(id);
             map.setPaintProperty(id,'line-color', major?'#556676':(mid?'#3f4c5c':'#303a48'));
             map.setPaintProperty(id,'line-width', major
-              ? ['interpolate',['linear'],['zoom'],12,4,16,11,19,24]
-              : mid ? ['interpolate',['linear'],['zoom'],12,3,16,8,19,18]
-                    : ['interpolate',['linear'],['zoom'],13,2,16,6,19,13]);
+              ? ['interpolate',['linear'],['zoom'],12,5,16,14,19,30]
+              : mid ? ['interpolate',['linear'],['zoom'],12,4,16,10,19,23]
+                    : ['interpolate',['linear'],['zoom'],13,3,16,8,19,17]);
           }
         }catch(e){}
       });

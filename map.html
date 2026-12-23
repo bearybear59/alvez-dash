@@ -3,62 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#0a0f16;font-family:system-ui}
-  #frame{position:fixed;inset:0;border-radius:50%;overflow:hidden;background:#0a0f16}
-  /* perspective stage, oversized so tilt/rotate never reveals edges */
-  #stage{position:absolute;left:50%;top:62%;width:260%;height:260%;transform:translate(-50%,-50%);perspective:520px}
-  #rot{position:absolute;inset:0;transform-origin:50% 50%}
-  #map{position:absolute;inset:0;background:#0a0f16;filter:invert(0.93) hue-rotate(180deg) grayscale(0.85) brightness(0.92) contrast(0.9) saturate(0.6)}
-  #car{position:absolute;left:50%;top:62%;transform:translate(-50%,-50%);z-index:10;pointer-events:none}
+  #frame{position:fixed;inset:0;overflow:hidden;border-radius:50%;background:#0a0f16}
+  #map{position:absolute;inset:0}
+  /* fixed heading-up car marker at centre; map moves/rotates under it */
+  #car{position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);z-index:5;pointer-events:none}
   #car svg{filter:drop-shadow(0 0 8px rgba(50,198,255,.9))}
-  #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(92,110,128,.9);z-index:11;pointer-events:none}
-  #n{position:fixed;top:9px;left:50%;transform:translateX(-50%);z-index:11;color:#9fb0bf;font-weight:600;font-size:15px}
-  .leaflet-control,.leaflet-control-attribution{display:none!important}
-  #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font-size:14px;z-index:9;text-align:center;padding:0 24px}
+  #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(92,110,128,.9);z-index:6;pointer-events:none}
+  #n{position:fixed;top:9px;left:50%;transform:translateX(-50%);z-index:6;color:#9fb0bf;font-weight:600;font-size:15px}
+  .maplibregl-ctrl,.maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
+  #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font-size:14px;z-index:4;text-align:center;padding:0 24px}
 </style>
 </head>
 <body>
-<div id="frame"><div id="stage"><div id="rot"><div id="map"></div></div></div></div>
+<div id="frame"><div id="map"></div></div>
 <div id="car"><svg width="34" height="42" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
 <div id="ring"></div>
 <div id="n">N</div>
-<div id="msg">loading…</div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<div id="msg">loading map…</div>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
-  var TILT = 54;              // degrees of 3D tilt
-  var map = L.map('map',{zoomControl:false,attributionControl:false,dragging:false,keyboard:false,
-    scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,touchZoom:false,
-    fadeAnimation:false,zoomAnimation:false,inertia:false,zoomSnap:0.25});
-  var tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,maxNativeZoom:19});
-  tiles.on('load', function(){ document.getElementById('msg').style.display='none'; });
-  tiles.on('tileerror', function(){ var m=document.getElementById('msg'); m.style.display='flex'; m.textContent='map offline — connect hotspot'; });
-  tiles.addTo(map);
-  var ZOOM = 18.5;          // closer in
-  map.setView([-6.2180,106.8451],ZOOM);
+  function show(t){var m=document.getElementById('msg');m.style.display='flex';m.textContent=t;}
+  window.addEventListener('error',function(e){show('ERR: '+(e.message||e.type));});
 
-  var rot = document.getElementById('rot');
-  function apply(b){ rot.style.transform = 'rotateX('+TILT+'deg) rotate('+(-(b||0))+'deg)'; }
-  apply(0);
+  var ZOOM = 17.5, PITCH = 55;
+  var map = new maplibregl.Map({
+    container:'map',
+    style:'https://tiles.openfreemap.org/styles/liberty',   // streaming source for first test; offline file comes later
+    center:[106.8451,-6.2180], zoom:ZOOM, pitch:PITCH, bearing:0,
+    attributionControl:false, interactive:false, fadeDuration:0
+  });
 
-  // Android app bridge
+  // Build a clean, dark, label-free Waze-ish look from whatever style loads.
+  function restyle(){
+    try{
+      var layers = map.getStyle().layers || [];
+      layers.forEach(function(l){
+        if(l.type==='symbol'){ try{ map.removeLayer(l.id); }catch(e){} return; }   // drop all text/icons
+        try{
+          if(l.type==='background') map.setPaintProperty(l.id,'background-color','#0c1119');
+          if(l.type==='fill'){
+            map.setPaintProperty(l.id,'fill-color', /water/i.test(l.id)?'#0f1a2b':'#141a24');
+            map.setPaintProperty(l.id,'fill-opacity',0.9);
+          }
+          if(l.type==='fill-extrusion'){ map.setPaintProperty(l.id,'fill-extrusion-color','#1b232e'); }
+          if(l.type==='line'){
+            map.setPaintProperty(l.id,'line-color', /motorway|trunk|primary/i.test(l.id)?'#3a4654':'#2a3340');
+          }
+        }catch(e){}
+      });
+    }catch(e){}
+  }
+  map.on('load', function(){ document.getElementById('msg').style.display='none'; restyle(); });
+  map.on('error', function(e){ show('map offline — turn on hotspot for the first test'); });
+
+  // Android bridge
   window.setPos = function(lat,lng,bearing){
     if(lat==null||lng==null) return;
-    map.setView([lat,lng], ZOOM, {animate:false});
-    apply(bearing);
+    map.jumpTo({ center:[lng,lat], zoom:ZOOM, pitch:PITCH, bearing:(bearing==null||isNaN(bearing)||bearing<0)?map.getBearing():bearing });
   };
 
-  // Demo motion so this is testable in a browser; the app calls setPos() instead.
-  var pts=[[-6.2180,106.8451],[-6.2171,106.8457],[-6.2162,106.8462],[-6.2154,106.8470],[-6.2147,106.8479]];
-  var i=0,f=0;
-  setInterval(function(){
+  // Demo motion for browser/no-GPS; the app calls setPos() instead.
+  var pts=[[106.8451,-6.2180],[106.8457,-6.2171],[106.8462,-6.2162],[106.8470,-6.2154],[106.8479,-6.2147]];
+  var i=0,f=0, demo=setInterval(function(){
+    if(window.__gps){clearInterval(demo);return;}   // stop demo once real GPS arrives
     f+=0.02; if(f>=1){f=0;i=(i+1)%(pts.length-1);}
     var a=pts[i],b=pts[i+1];
-    var lat=a[0]+(b[0]-a[0])*f, lng=a[1]+(b[1]-a[1])*f;
-    var brg=Math.atan2(b[1]-a[1], b[0]-a[0])*180/Math.PI;
-    window.setPos(lat,lng,brg);
-  },90);
+    var lat=a[1]+(b[1]-a[1])*f, lng=a[0]+(b[0]-a[0])*f;
+    var brg=Math.atan2(b[0]-a[0], b[1]-a[1])*180/Math.PI;
+    map.jumpTo({center:[lng,lat],zoom:ZOOM,pitch:PITCH,bearing:brg});
+  },80);
 </script>
 </body>
 </html>

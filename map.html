@@ -30,12 +30,13 @@
   var TILT = 54;              // degrees of 3D tilt
   var map = L.map('map',{zoomControl:false,attributionControl:false,dragging:false,keyboard:false,
     scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,touchZoom:false,
-    fadeAnimation:false,zoomAnimation:false,inertia:false});
-  var tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19});
+    fadeAnimation:false,zoomAnimation:false,inertia:false,zoomSnap:0.25});
+  var tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,maxNativeZoom:19});
   tiles.on('load', function(){ document.getElementById('msg').style.display='none'; });
   tiles.on('tileerror', function(){ var m=document.getElementById('msg'); m.style.display='flex'; m.textContent='map offline — connect hotspot'; });
   tiles.addTo(map);
-  map.setView([-6.2180,106.8451],16);
+  var ZOOM = 17.75;          // Waze-like close-in driving zoom
+  map.setView([-6.2180,106.8451],ZOOM);
 
   var rot = document.getElementById('rot');
   function apply(b){ rot.style.transform = 'rotateX('+TILT+'deg) rotate('+(-(b||0))+'deg)'; }
@@ -44,7 +45,7 @@
   // Android app bridge
   window.setPos = function(lat,lng,bearing){
     if(lat==null||lng==null) return;
-    map.setView([lat,lng], map.getZoom(), {animate:false});
+    map.setView([lat,lng], ZOOM, {animate:false});
     apply(bearing);
   };
 

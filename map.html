@@ -3,61 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#0a0f16}
-  #wrap{position:fixed;inset:0;overflow:hidden;background:#0a0f16}
-  /* CSS filter turns the light vector style into a dark, muted basemap that matches the dashboard */
-  #map{position:absolute;inset:-2px;filter:invert(0.92) hue-rotate(185deg) brightness(0.95) contrast(0.92) saturate(0.55)}
-  /* fixed heading-up car marker at the centre; map moves/rotates under it */
-  #car{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;pointer-events:none}
-  #car svg{filter:drop-shadow(0 0 7px rgba(50,198,255,.85))}
-  #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(90,108,126,.9);z-index:6;pointer-events:none}
-  #n{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:6;color:#9fb0bf;font:600 15px system-ui;pointer-events:none}
-  .maplibregl-ctrl-attrib,.maplibregl-ctrl-logo,.maplibregl-ctrl{display:none!important}
-  #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font:500 14px system-ui;z-index:4;text-align:center;padding:0 20px}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0a0f16;font-family:system-ui}
+  #frame{position:fixed;inset:0;border-radius:50%;overflow:hidden;background:#0a0f16}
+  /* perspective stage, oversized so tilt/rotate never reveals edges */
+  #stage{position:absolute;left:50%;top:62%;width:260%;height:260%;transform:translate(-50%,-50%);perspective:520px}
+  #rot{position:absolute;inset:0;transform-origin:50% 50%}
+  #map{position:absolute;inset:0;background:#0a0f16}
+  #car{position:absolute;left:50%;top:62%;transform:translate(-50%,-50%);z-index:10;pointer-events:none}
+  #car svg{filter:drop-shadow(0 0 8px rgba(50,198,255,.9))}
+  #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(92,110,128,.9);z-index:11;pointer-events:none}
+  #n{position:fixed;top:9px;left:50%;transform:translateX(-50%);z-index:11;color:#9fb0bf;font-weight:600;font-size:15px}
+  .leaflet-control,.leaflet-control-attribution{display:none!important}
+  #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font-size:14px;z-index:9;text-align:center;padding:0 24px}
 </style>
 </head>
 <body>
-<div id="wrap"><div id="map"></div></div>
+<div id="frame"><div id="stage"><div id="rot"><div id="map"></div></div></div></div>
 <div id="car"><svg width="34" height="42" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
 <div id="ring"></div>
 <div id="n">N</div>
-<div id="msg">loading map…</div>
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<div id="msg">loading…</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
-  function show(t){var m=document.getElementById('msg');m.style.display='flex';m.textContent=t;}
-  window.addEventListener('error',function(e){show('JS ERR: '+(e.message||e.type));});
-  if(typeof maplibregl==='undefined'){show('maplibre lib did not load');}
-  var map = new maplibregl.Map({
-    container:'map',
-    style:'https://tiles.openfreemap.org/styles/liberty',
-    center:[106.8451,-6.2180], zoom:16.3, pitch:58, bearing:0,
-    attributionControl:false, interactive:false, fadeDuration:0
-  });
-  map.on('load', function(){ document.getElementById('msg').style.display='none'; });
-  map.on('error', function(e){ show('MAP ERR: '+((e&&e.error&&e.error.message)||'unknown')); });
+  var TILT = 54;              // degrees of 3D tilt
+  var map = L.map('map',{zoomControl:false,attributionControl:false,dragging:false,keyboard:false,
+    scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,touchZoom:false,
+    fadeAnimation:false,zoomAnimation:false,inertia:false});
+  var tiles = L.tileLayer('https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,detectRetina:true});
+  tiles.on('load', function(){ document.getElementById('msg').style.display='none'; });
+  tiles.on('tileerror', function(){ var m=document.getElementById('msg'); m.style.display='flex'; m.textContent='map offline — connect hotspot'; });
+  tiles.addTo(map);
+  map.setView([-6.2180,106.8451],16);
 
-  // Bridge the Android app calls: window.setPos(lat, lng, bearingDeg)
+  var rot = document.getElementById('rot');
+  function apply(b){ rot.style.transform = 'rotateX('+TILT+'deg) rotate('+(-(b||0))+'deg)'; }
+  apply(0);
+
+  // Android app bridge
   window.setPos = function(lat,lng,bearing){
     if(lat==null||lng==null) return;
-    map.jumpTo({ center:[lng,lat], bearing:(bearing==null||isNaN(bearing))?map.getBearing():bearing });
+    map.setView([lat,lng], map.getZoom(), {animate:false});
+    apply(bearing);
   };
 
-  // Demo motion so the page is testable in a browser (the app will call setPos instead)
-  if (location.hash.indexOf('demo')>=0 || true){
-    var pts=[[106.8451,-6.2180],[106.8456,-6.2172],[106.8460,-6.2163],[106.8468,-6.2156],[106.8477,-6.2150]];
-    var i=0,f=0;
-    map.on('load', function(){
-      setInterval(function(){
-        f+=0.02; if(f>=1){f=0;i=(i+1)%(pts.length-1);}
-        var a=pts[i],b=pts[i+1];
-        var lng=a[0]+(b[0]-a[0])*f, lat=a[1]+(b[1]-a[1])*f;
-        var brg=Math.atan2(b[0]-a[0], b[1]-a[1])*180/Math.PI;
-        window.setPos(lat,lng,brg);
-      },60);
-    });
-  }
+  // Demo motion so this is testable in a browser; the app calls setPos() instead.
+  var pts=[[-6.2180,106.8451],[-6.2171,106.8457],[-6.2162,106.8462],[-6.2154,106.8470],[-6.2147,106.8479]];
+  var i=0,f=0;
+  setInterval(function(){
+    f+=0.02; if(f>=1){f=0;i=(i+1)%(pts.length-1);}
+    var a=pts[i],b=pts[i+1];
+    var lat=a[0]+(b[0]-a[0])*f, lng=a[1]+(b[1]-a[1])*f;
+    var brg=Math.atan2(b[1]-a[1], b[0]-a[0])*180/Math.PI;
+    window.setPos(lat,lng,brg);
+  },90);
 </script>
 </body>
 </html>

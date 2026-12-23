@@ -19,7 +19,7 @@
 </head>
 <body>
 <div id="frame"><div id="map"></div></div>
-<div id="car"><svg width="34" height="42" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+<div id="car"><svg width="22" height="27" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/></svg></div>
 <div id="ring"></div>
 <div id="n">N</div>
 <div id="msg">loading map…</div>
@@ -55,9 +55,9 @@
             var major=/motorway|trunk|primary/i.test(id), mid=/secondary|tertiary/i.test(id);
             map.setPaintProperty(id,'line-color', major?'#556676':(mid?'#3f4c5c':'#303a48'));
             map.setPaintProperty(id,'line-width', major
-              ? ['interpolate',['linear'],['zoom'],12,3,16,8,19,18]
-              : mid ? ['interpolate',['linear'],['zoom'],12,2,16,6,19,13]
-                    : ['interpolate',['linear'],['zoom'],13,1.5,16,4,19,9]);
+              ? ['interpolate',['linear'],['zoom'],12,4,16,11,19,24]
+              : mid ? ['interpolate',['linear'],['zoom'],12,3,16,8,19,18]
+                    : ['interpolate',['linear'],['zoom'],13,2,16,6,19,13]);
           }
         }catch(e){}
       });

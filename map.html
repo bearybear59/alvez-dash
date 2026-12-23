@@ -26,6 +26,9 @@
 <div id="msg">loading map…</div>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
+  function show(t){var m=document.getElementById('msg');m.style.display='flex';m.textContent=t;}
+  window.addEventListener('error',function(e){show('JS ERR: '+(e.message||e.type));});
+  if(typeof maplibregl==='undefined'){show('maplibre lib did not load');}
   var map = new maplibregl.Map({
     container:'map',
     style:'https://tiles.openfreemap.org/styles/liberty',
@@ -33,7 +36,7 @@
     attributionControl:false, interactive:false, fadeDuration:0
   });
   map.on('load', function(){ document.getElementById('msg').style.display='none'; });
-  map.on('error', function(e){ var m=document.getElementById('msg'); m.style.display='flex'; m.textContent='map offline — connect hotspot'; });
+  map.on('error', function(e){ show('MAP ERR: '+((e&&e.error&&e.error.message)||'unknown')); });
 
   // Bridge the Android app calls: window.setPos(lat, lng, bearingDeg)
   window.setPos = function(lat,lng,bearing){

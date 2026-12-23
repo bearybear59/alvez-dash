@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link href="./maplibre-gl.css" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0a0f16;font-family:system-ui}
+  #frame{position:fixed;inset:0;overflow:hidden;border-radius:50%;background:#0a0f16}
+  #map{position:absolute;inset:0}
+  #car{position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);z-index:5;pointer-events:none}
+  #car svg{filter:drop-shadow(0 0 8px rgba(50,198,255,.9))}
+  #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(92,110,128,.9);z-index:6;pointer-events:none}
+  #n{position:fixed;top:9px;left:50%;transform:translateX(-50%);z-index:6;color:#9fb0bf;font-weight:600;font-size:15px}
+  .maplibregl-ctrl,.maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
+  #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font-size:13px;z-index:4;text-align:center;padding:0 22px;line-height:1.4}
+</style>
+</head>
+<body>
+<div id="frame"><div id="map"></div></div>
+<div id="car"><svg width="22" height="27" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/></svg></div>
+<div id="ring"></div>
+<div id="n">N</div>
+<div id="msg">loading map…</div>
+<script src="./maplibre-gl.js"></script>
+<script>
+  function show(t){var m=document.getElementById('msg');if(m){m.style.display='flex';m.textContent=t;}}
+  function hide(){var m=document.getElementById('msg');if(m)m.style.display='none';}
+  window.addEventListener('error',function(e){show('ERR: '+(e.message||e.type));});
+
+  var ZOOM = 17.5, PITCH = 55;
+  var qs = new URLSearchParams(location.search);
+  var OFFLINE = qs.get('offline') === '1';
+
+  // Vector source: local offline tiles, or stream from OpenFreeMap when online.
+  var omt = OFFLINE
+    ? { type:'vector', tiles:['https://appassets.androidplatform.net/tiles/{z}/{x}/{y}.pbf'], minzoom:0, maxzoom:14 }
+    : { type:'vector', url:'https://tiles.openfreemap.org/planet' };
+
+  // Self-contained dark, label-free style (built here, no remote style needed).
+  var style = {
+    version: 8,
+    sources: { omt: omt },
+    layers: [
+      { id:'bg', type:'background', paint:{'background-color':'#0b0f17'} },
+      { id:'green', type:'fill', source:'omt', 'source-layer':'landcover',
+        filter:['in','class','wood','grass','park','scrub','meadow','forest'],
+        paint:{'fill-color':'#0f1a16','fill-opacity':0.4} },
+      { id:'water', type:'fill', source:'omt', 'source-layer':'water',
+        paint:{'fill-color':'#0e1826'} },
+      { id:'bld', type:'fill-extrusion', source:'omt', 'source-layer':'building', minzoom:13,
+        paint:{
+          'fill-extrusion-color':'#1e2836',
+          'fill-extrusion-height':['coalesce',['get','render_height'],6],
+          'fill-extrusion-base':['coalesce',['get','render_min_height'],0],
+          'fill-extrusion-opacity':0.9 } },
+      { id:'r-minor', type:'line', source:'omt', 'source-layer':'transportation',
+        filter:['in','class','minor','service','track','living_street'],
+        layout:{'line-cap':'round','line-join':'round'},
+        paint:{'line-color':'#303a48','line-width':['interpolate',['linear'],['zoom'],13,3,16,8,19,17]} },
+      { id:'r-mid', type:'line', source:'omt', 'source-layer':'transportation',
+        filter:['in','class','secondary','tertiary'],
+        layout:{'line-cap':'round','line-join':'round'},
+        paint:{'line-color':'#3f4c5c','line-width':['interpolate',['linear'],['zoom'],12,4,16,10,19,23]} },
+      { id:'r-major', type:'line', source:'omt', 'source-layer':'transportation',
+        filter:['in','class','motorway','trunk','primary'],
+        layout:{'line-cap':'round','line-join':'round'},
+        paint:{'line-color':'#556676','line-width':['interpolate',['linear'],['zoom'],12,5,16,14,19,30]} }
+    ]
+  };
+
+  var map = new maplibregl.Map({
+    container:'map', style:style,
+    center:[106.8451,-6.2180], zoom:ZOOM, pitch:PITCH, bearing:0,
+    attributionControl:false, interactive:false, fadeDuration:0
+  });
+
+  map.on('load', hide);
+  map.on('error', function(e){
+    show(OFFLINE ? 'offline map not downloaded yet —\npress "Update offline map" in Setup'
+                 : 'map offline — turn on hotspot');
+  });
+
+  // Android bridge — glide to each new fix so motion stays smooth, not steppy.
+  window.setPos = function(lat,lng,bearing){
+    if(lat==null||lng==null) return;
+    var b = (bearing==null||isNaN(bearing)||bearing<0) ? map.getBearing() : bearing;
+    map.easeTo({ center:[lng,lat], zoom:ZOOM, pitch:PITCH, bearing:b, duration:1000, easing:function(t){return t;} });
+  };
+
+  // Demo motion for browser/no-GPS; the app calls setPos() once it has a fix.
+  var pts=[[106.8451,-6.2180],[106.8457,-6.2171],[106.8462,-6.2162],[106.8470,-6.2154],[106.8479,-6.2147]];
+  var i=0,f=0, demo=setInterval(function(){
+    if(window.__gps){clearInterval(demo);return;}
+    f+=0.02; if(f>=1){f=0;i=(i+1)%(pts.length-1);}
+    var a=pts[i],b=pts[i+1];
+    var lat=a[1]+(b[1]-a[1])*f, lng=a[0]+(b[0]-a[0])*f;
+    var brg=Math.atan2(b[0]-a[0], b[1]-a[1])*180/Math.PI;
+    map.jumpTo({center:[lng,lat],zoom:ZOOM,pitch:PITCH,bearing:brg});
+  },80);
+</script>
+</body>
+</html>

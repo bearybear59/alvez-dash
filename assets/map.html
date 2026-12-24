@@ -8,10 +8,11 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#0a0f16;font-family:system-ui}
   #frame{position:fixed;inset:0;overflow:hidden;border-radius:50%;background:#0a0f16}
   #map{position:absolute;inset:0}
-  #car{position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);z-index:5;pointer-events:none}
+  #car{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;pointer-events:none}
   #car svg{filter:drop-shadow(0 0 8px rgba(50,198,255,.9))}
   #ring{position:fixed;inset:1px;border-radius:50%;border:3px solid rgba(92,110,128,.9);z-index:6;pointer-events:none}
-  #n{position:fixed;top:9px;left:50%;transform:translateX(-50%);z-index:6;color:#9fb0bf;font-weight:600;font-size:15px}
+  #nwrap{position:fixed;inset:0;z-index:6;pointer-events:none;will-change:transform}
+  #n{position:absolute;top:9px;left:50%;transform:translateX(-50%);color:#9fb0bf;font-weight:600;font-size:15px}
   .maplibregl-ctrl,.maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
   #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font-size:13px;z-index:4;text-align:center;padding:0 22px;line-height:1.4}
 </style>
@@ -20,7 +21,7 @@
 <div id="frame"><div id="map"></div></div>
 <div id="car"><svg width="22" height="27" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/></svg></div>
 <div id="ring"></div>
-<div id="n">N</div>
+<div id="nwrap"><div id="n">N</div></div>
 <div id="msg">loading map…</div>
 <script src="./maplibre-gl.js"></script>
 <script>
@@ -81,11 +82,46 @@
                  : 'map offline — turn on hotspot');
   });
 
+  // Keep the "N" pointing at true north as the heading-up map rotates underneath.
+  var nwrap = document.getElementById('nwrap');
+  map.on('move', function(){ nwrap.style.transform = 'rotate(' + (-map.getBearing()) + 'deg)'; });
+
+  // --- snap the fix to the nearest rendered road, so the arrow sits on the road ---
+  function nearestOnSeg(p,a,b){
+    var dx=b[0]-a[0], dy=b[1]-a[1], L=dx*dx+dy*dy;
+    if(L<1e-12) return a;
+    var t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L; t=t<0?0:t>1?1:t;
+    return [a[0]+t*dx, a[1]+t*dy];
+  }
+  function metres(a,b){
+    var k=111320*Math.cos(a[1]*Math.PI/180);
+    var dx=(a[0]-b[0])*k, dy=(a[1]-b[1])*110540;
+    return Math.sqrt(dx*dx+dy*dy);
+  }
+  function snap(lng,lat){
+    try{
+      var pt=map.project([lng,lat]);
+      var box=[[pt.x-45,pt.y-45],[pt.x+45,pt.y+45]];
+      var fs=map.queryRenderedFeatures(box,{layers:['r-major','r-mid','r-minor']});
+      var best=null, bd=1e9;
+      for(var i=0;i<fs.length;i++){
+        var g=fs[i].geometry; if(!g) continue;
+        var lines = g.type==='LineString' ? [g.coordinates] : g.type==='MultiLineString' ? g.coordinates : [];
+        for(var j=0;j<lines.length;j++){ var ln=lines[j];
+          for(var k=0;k<ln.length-1;k++){ var q=nearestOnSeg([lng,lat],ln[k],ln[k+1]); var d=metres(q,[lng,lat]); if(d<bd){bd=d;best=q;} }
+        }
+      }
+      if(best && bd<35) return best;   // only snap when a road is genuinely close
+    }catch(e){}
+    return [lng,lat];
+  }
+
   // Android bridge — glide to each new fix so motion stays smooth, not steppy.
   window.setPos = function(lat,lng,bearing){
     if(lat==null||lng==null) return;
     var b = (bearing==null||isNaN(bearing)||bearing<0) ? map.getBearing() : bearing;
-    map.easeTo({ center:[lng,lat], zoom:ZOOM, pitch:PITCH, bearing:b, duration:1000, easing:function(t){return t;} });
+    var s = snap(lng,lat);
+    map.easeTo({ center:s, zoom:ZOOM, pitch:PITCH, bearing:b, duration:1000, easing:function(t){return t;} });
   };
 
   // Demo motion for browser/no-GPS; the app calls setPos() once it has a fix.

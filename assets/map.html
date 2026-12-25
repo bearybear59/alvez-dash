@@ -15,6 +15,15 @@
   #n{position:absolute;top:9px;left:50%;transform:translateX(-50%);color:#9fb0bf;font-weight:600;font-size:15px}
   .maplibregl-ctrl,.maplibregl-ctrl-attrib,.maplibregl-ctrl-logo{display:none!important}
   #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#5a6c7e;font-size:13px;z-index:4;text-align:center;padding:0 22px;line-height:1.4}
+  /* ---- navigation mode: blended into the dashboard, Alvez chase-car, no round frame ---- */
+  #vig{position:fixed;inset:0;z-index:4;pointer-events:none;display:none}
+  #vit{position:fixed;left:16px;top:40%;z-index:7;color:#e6eef4;font-size:17px;line-height:1.95;display:none;text-shadow:0 1px 5px #000;font-family:system-ui}
+  #vit b{color:#6fd18b;font-weight:600;margin-right:7px}
+  html.nav,body.nav{background:#05070a}
+  body.nav #frame{border-radius:0!important;background:#05070a}
+  body.nav #ring,body.nav #nwrap{display:none}
+  body.nav #vig{display:block;background:radial-gradient(135% 120% at 50% 54%, rgba(5,7,10,0) 40%, rgba(5,7,10,.6) 70%, rgba(5,7,10,1) 93%)}
+  body.nav #vit{display:block}
 </style>
 </head>
 <body>
@@ -22,6 +31,8 @@
 <div id="car"><svg width="22" height="27" viewBox="0 0 34 42"><path d="M17 3 L31 38 L17 29 L3 38 Z" fill="#64c8ff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/></svg></div>
 <div id="ring"></div>
 <div id="nwrap"><div id="n">N</div></div>
+<div id="vig"></div>
+<div id="vit"></div>
 <div id="msg">loading map…</div>
 <script src="./maplibre-gl.js"></script>
 <script>
@@ -32,6 +43,23 @@
   var ZOOM = 17.5, PITCH = 55;
   var qs = new URLSearchParams(location.search);
   var OFFLINE = qs.get('offline') === '1';
+  var NAV = qs.get('nav') === '1';   // navigation look: blended map + Alvez chase-car
+
+  if (NAV) {
+    document.documentElement.className = 'nav'; document.body.className = 'nav';
+    var carEl = document.getElementById('car');
+    carEl.innerHTML = '<img src="./car_nav.webp" style="width:300px;display:block;filter:drop-shadow(0 12px 16px rgba(0,0,0,.55))">';
+    carEl.style.top = '60%';   // sit the car low-centre so the road reads ahead of it
+  }
+  // Engine vitals overlay (nav look) — fed from the Android bridge.
+  window.setVitals = function(cool, volt, load) {
+    var v = document.getElementById('vit'); if (!v || !NAV) return;
+    var rows = '';
+    if (cool != null && cool > -900) rows += '<div><b>\u25C9</b>' + cool + '\u00b0</div>';
+    if (volt != null && volt >= 0)   rows += '<div><b>\u25C9</b>' + volt + 'V</div>';
+    if (load != null && load >= 0)   rows += '<div><b>\u25C9</b>' + load + '%</div>';
+    v.innerHTML = rows;
+  };
 
   // Vector source: local offline tiles, or stream from OpenFreeMap when online.
   var omt = OFFLINE

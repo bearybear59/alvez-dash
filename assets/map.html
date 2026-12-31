@@ -326,6 +326,8 @@
     done.forEach(function(P,n){ for (var i=0;i<P.length-1;i++){ var id=Math.floor((P[i][0]+P[i+1][0])/2/C)*9973+Math.floor((P[i][1]+P[i+1][1])/2/C), g=grid.get(id); if (!g) grid.set(id,g=[]); g.push([n,i]); } });
     var num = new Map(); lines.forEach(function(l,n){ num.set(l,n); });
     var meets = lines.map(function(l){ var m=[]; l.p.forEach(function(q){ (at.get(q[0]*100003+q[1])||[]).forEach(function(e){ if (e[0]!==l) m.push([num.get(e[0]),q]); }); }); return m; });
+    lines.forEach(function(l){ var s=0; for (var i=1;i<l.p.length;i++) s+=dist(l.p[i],l.p[i-1]); if (s*M<40 && !cutTile(l)) l.w=Math.min(l.w,6.6); });   // short links between two sides of a road
+    function cutTile(l){ return [l.p[0],l.p[l.p.length-1]].some(function(q){ return q[0]<0||q[1]<0||q[0]>4096||q[1]>4096; }); }
     return done.map(function(P,n){
       var l=lines[n], S=[0], W=[], i, k; for (i=1;i<P.length;i++) S[i]=S[i-1]+dist(P[i],P[i-1]); var T=S[P.length-1];
       function over(e){ return !e.host ? -1 : e.from ? HALF/M : e.len; }
@@ -336,9 +338,9 @@
         for (var gx=cx-1;gx<=cx+1;gx++) for (var gy=cy-1;gy<=cy+1;gy++) (grid.get(gx*9973+gy)||[]).forEach(function(e){
           if (e[0]===n) return; var U=done[e[0]][e[1]], V=done[e[0]][e[1]+1], G=dist(U,V)||1;
           if (Math.abs((V[0]-U[0])/G*dx+(V[1]-U[1])/G*dy) < 0.93) return;
-          var d=dist(nearestOnSeg(P[i],U,V),P[i])*M; if (d<3.5 || d>l.w+3.2) return;
+          var d=dist(nearestOnSeg(P[i],U,V),P[i])*M; if (d<6.8 || d>l.w+3) return;                       // closer than this they are one surface anyway, so keep full width
           for (k=0;k<meets[n].length;k++) if (meets[n][k][0]===e[0] && dist(meets[n][k][1],P[i])*M<45) return;   // these two are joining, not running side by side
-          w=Math.min(w, Math.max(4.6, d-2.8)); });
+          w=Math.min(w, Math.max(4.9, d-2.6)); });
         W[i]=w; }
       for (i=1;i<P.length;i++) W[i]=Math.min(W[i], W[i-1]+(S[i]-S[i-1])*M*0.09);
       for (i=P.length-2;i>=0;i--) W[i]=Math.min(W[i], W[i+1]+(S[i+1]-S[i])*M*0.09);

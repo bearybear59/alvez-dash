@@ -57,14 +57,15 @@
   function mw(m, far){ return ['interpolate',['exponential',2],['zoom'], 14,far, 17,m/0.594, 22,m*53.9]; }
   function cls(a){ return ['in','class'].concat(a); }
   var MINOR = cls(['minor','service','living_street']), MID = cls(['secondary','tertiary']), MAJOR = cls(['motorway','trunk','primary']);
-  function road(id, filter, color, m, far){
+  function road(id, filter, color, m, far, cap){
     return { id:id, type:'line', source:'omt', 'source-layer':'transportation', filter:filter,
-      layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':color,'line-width':mw(m,far)} };
+      layout:{'line-cap':cap||'butt','line-join':'round'}, paint:{'line-color':color,'line-width':mw(m,far)} };
   }
   // A road with a median is stored as two one-way lines, one per side. Each side is drawn at its own
   // width so the median stays visible; two-way streets (a single line) are drawn full width.
   var ONE = ['in','oneway',1,-1], TWO = ['!in','oneway',1,-1];
-  var SIDE = { minor:5.5, mid:6.5, major:7.5 }, sideMax = 7.5;
+  var SIDE = { minor:6.5, mid:6.5, major:7.5 }, sideMax = 7.5;
+  var JOINT = { minor:5.3, mid:5.3, major:6 };   // about 1 m under the sides: tile points are only good to ~0.6 m
   function pair(kind, filter, edge, face, two, farE, farF){
     var rim = NAV ? 0.9 : 0.6;
     return { e:[ road('e-'+kind, ['all',filter,TWO], edge, two+rim, farE), road('e1-'+kind, ['all',filter,ONE], edge, SIDE[kind]+rim, farE) ],
@@ -72,21 +73,31 @@
   }
   // Narrow the sides when the two carriageways here are unusually close together.
   function setSide(max){
-    if (!NAV || Math.abs(max-sideMax) < 0.5) return;
+    if (!NAV || (max > sideMax ? max-sideMax < 1 : sideMax-max < 0.5)) return;   // slow to widen, so it never flickers
     sideMax = max;
     for (var k in SIDE){ var w = Math.min(SIDE[k], max);
-      map.setPaintProperty('r1-'+k,'line-width',mw(w,3)); map.setPaintProperty('e1-'+k,'line-width',mw(w+0.9,4)); }
+      map.setPaintProperty('r1-'+k,'line-width',mw(w,3)); map.setPaintProperty('e1-'+k,'line-width',mw(w+0.9,4));
+      var j = Math.min(JOINT[k], max-1.2);
+      map.setPaintProperty('rs-'+k,'line-width',mw(j,1)); map.setPaintProperty('es-'+k,'line-width',mw(j+0.9,1)); }
   }
   var pMinor = pair('minor', MINOR, NAV?'#3a7ba3':'#2a3a4a', NAV?'#223040':'#4a5a6a', 7,  3.2, 2.2),
       pMid   = pair('mid',   MID,   NAV?'#3a93c4':'#35506a', NAV?'#28394a':'#6d8296', 9,  4.4, 3.2),
       pMajor = pair('major', MAJOR, NAV?'#3fc0f5':'#3f7fa6', NAV?'#2f4356':'#9db6ca', 11, 5.6, 4.2);
+  // Roads end square, so a wide street can't bulge out past a narrower one it meets. These round joints fill
+  // the bends between pieces of one street; never wider than the narrowest road of that class, so they stay hidden.
+  function seam(p, kind, filter, edge, face){ var w = JOINT[kind];
+    p.j = [road('es-'+kind, filter, edge, w+0.9, 1, 'round'), road('rs-'+kind, filter, face, w, 1, 'round')];
+  }
+  seam(pMinor,'minor',MINOR,NAV?'#3a7ba3':'#2a3a4a',NAV?'#223040':'#4a5a6a');
+  seam(pMid,'mid',MID,NAV?'#3a93c4':'#35506a',NAV?'#28394a':'#6d8296');
+  seam(pMajor,'major',MAJOR,NAV?'#3fc0f5':'#3f7fa6',NAV?'#2f4356':'#9db6ca');
   var ROADS = ['r-major','r1-major','r-mid','r1-mid','r-minor','r1-minor'];
   var layers = [
     { id:'bg', type:'background', paint:{'background-color':'#05070a'} },
     { id:'green', type:'fill', source:'omt', 'source-layer':'landcover',
       filter:['in','class','wood','grass','park','scrub','meadow','forest'], paint:{'fill-color':'#0b1712','fill-opacity':0.6} },
     { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{'fill-color':'#0a1c30'} },
-  ].concat(pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r);   // glowing kerbs under the road surface
+  ].concat(pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r);   // glowing kerbs under the road surface
   // Buildings are quiet, low context: height capped so a tower can never hide the road.
   layers.push({ id:'bld', type:'fill-extrusion', source:'omt', 'source-layer':'building', minzoom:14,
     paint:{ 'fill-extrusion-color': NAV?'#1a2431':'#141b25',

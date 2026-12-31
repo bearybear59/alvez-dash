@@ -28,9 +28,11 @@
     letter-spacing:.3px;white-space:nowrap;opacity:0;transition:opacity .5s;pointer-events:none}
   #street span{display:block;overflow:hidden;text-overflow:ellipsis}
   #street i{display:block;height:2px;margin-top:6px;background:linear-gradient(90deg,transparent,#36c3ff,transparent)}
-  .tail{position:absolute;top:59%;width:42px;height:26px;transform:translate(-50%,-50%);opacity:0;transition:opacity .18s;
-    background:radial-gradient(closest-side,rgba(255,96,80,1),rgba(255,30,30,.55) 40%,transparent)}
-  .braking .tail{opacity:1}
+  /* lamps: always lit, stronger while slowing */
+  .tail{position:absolute;top:60.5%;width:30px;height:13px;transform:translate(-50%,-50%);opacity:.7;transition:all .18s;
+    background:radial-gradient(closest-side,rgba(255,70,55,.95),rgba(255,30,30,.4) 50%,transparent)}
+  .braking .tail{opacity:1;width:46px;height:28px;background:radial-gradient(closest-side,rgba(255,120,100,1),rgba(255,30,30,.6) 42%,transparent)}
+  #beam{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;transition:opacity 2.5s;filter:blur(5px)}
 </style>
 </head>
 <body>
@@ -196,6 +198,7 @@
     if (NAV){
       speed = kmh||0;
       try{
+        lights(lat, lng);
         if (!window.__noArrows && speed > 4 && s.b != null){ var nx = roadAhead(s.p, s.b); if (nx){ backfill(nx, s.b, v); path = nx; pathT = performance.now(); } else path = null; }
         if (!window.__noNames) streetName(s.p, s.b==null?head:s.b);
       }catch(e){}
@@ -208,17 +211,46 @@
   var fx = null, path = null, pathT = 0, speed = 0, phase = 0, glow = 0, tick = 0;
   var KY = 110540, kxAt = function(lat){ return 111320*Math.cos(lat*Math.PI/180); };
   if (NAV) {
+    var beam = document.createElement('canvas'); beam.id = 'beam'; document.getElementById('frame').appendChild(beam);
+    map.on('load', drawBeams); map.on('resize', drawBeams);
     fx = document.createElement('canvas'); fx.id = 'fx'; document.getElementById('frame').appendChild(fx);
     var st = document.createElement('div'); st.id = 'street'; st.innerHTML = '<span></span><i></i>'; document.body.appendChild(st);
     ['17%','83%'].forEach(function(x){ var t = document.createElement('div'); t.className = 'tail'; t.style.left = x; carEl.appendChild(t); });
     window.setBrake = function(on){ carEl.classList.toggle('braking', !!on); };
     map.on('render', drawArrows);
   }
-  window.setExtras = function(arrows, names){
+  window.setExtras = function(arrows, names, beams){
     if (!NAV) return;
+    window.__noBeams = beams === false;
     window.__noArrows = !arrows; window.__noNames = !names;
     if (!names) document.getElementById('street').style.opacity = 0;
   };
+  // How high the sun is here right now, in degrees (below zero: it has set). Works offline, any day of the year.
+  function sunHeight(lat, lng, ms){
+    var R = Math.PI/180, n = ms/86400000 + 2440587.5 - 2451545, g = (357.529+0.98560028*n)*R,
+        L = (280.459+0.98564736*n + 1.915*Math.sin(g) + 0.02*Math.sin(2*g))*R, e = 23.439*R,
+        ra = Math.atan2(Math.cos(e)*Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e)*Math.sin(L)),
+        ha = (280.46062 + 360.98564737*n + lng)*R - ra;
+    return Math.asin(Math.sin(lat*R)*Math.sin(dec) + Math.cos(lat*R)*Math.cos(dec)*Math.cos(ha))/R;
+  }
+  function lights(lat, lng){ beam.style.opacity = !window.__noBeams && sunHeight(lat, lng, window.__now||Date.now()) < -0.8 ? 1 : 0; }
+  // Headlights laid on the ground in true perspective. The camera never moves relative to the car, so this is drawn once.
+  function drawBeams(){
+    var W = beam.clientWidth, H = beam.clientHeight; if (!W || !H) return;
+    beam.width = W; beam.height = H;
+    var g = beam.getContext('2d'), c = map.unproject([W/2,H*CARY]), kx = kxAt(c.lat), b = map.getBearing()*Math.PI/180;
+    function px(f, s){ return map.project([c.lng+(f*Math.sin(b)+s*Math.cos(b))/kx, c.lat+(f*Math.cos(b)-s*Math.sin(b))/KY]); }
+    [-0.72,0.72].forEach(function(lamp){
+      [[0.05,0.16],[0.12,0.13],[0.2,0.09]].forEach(function(k){           // bright core, soft edges
+        for (var f=3.5; f<46; f+=1.5){
+          var e = f+1.5, w0 = 0.25+(f-3.5)*k[0], w1 = 0.25+(e-3.5)*k[0], o = lamp*(1+f*0.02);
+          var A = px(f,o-w0), B = px(f,o+w0), C = px(e,o+w1), D = px(e,o-w1);
+          g.fillStyle = 'rgba(214,234,255,'+(k[1]*1.45*Math.pow(1-(f-3.5)/43,2.4))+')';
+          g.beginPath(); g.moveTo(A.x,A.y); g.lineTo(B.x,B.y); g.lineTo(C.x,C.y); g.lineTo(D.x,D.y); g.fill();
+        }
+      });
+    });
+  }
   function eachLine(fs, cb){
     fs.forEach(function(f){ var g = f.geometry; if (!g) return;
       (g.type==='LineString' ? [g.coordinates] : g.type==='MultiLineString' ? g.coordinates : []).forEach(function(l){ cb(l, f.properties); }); });

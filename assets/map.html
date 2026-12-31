@@ -183,7 +183,7 @@
             var df=known?angDiff(br,head):0;
             if(one) segs.push({p:q,b:br});
             if(d>25 || (one && df>110)) continue;                  // against traffic: not our road
-            var s=d+(slow?0.05:0.4)*df+(fs[i].properties.ramp===1?1.5:0);                            // a crossing street loses to the one we drive on
+            var s=d+(slow?0.05:0.4)*df+(fs[i].properties.ramp===1?1.5:0)+(fs[i].properties.w?(11-fs[i].properties.w)*0.3:0);                            // a crossing street loses to the one we drive on
             if(last && angDiff(last.b,br)<30 && Math.abs(off(last.p,last.b,q))<3) s-=5;   // stay on the line we were on
             if(s<bs){ bs=s; out={p:q, b:(slow||df<30)?br:null, one:one}; }
           }
@@ -202,7 +202,7 @@
   // Android bridge. kmh + age (ms since the fix) let the map show where the car IS, not where it was.
   window.setPos = function(lat,lng,bearing,kmh,age){
     if(lat==null||lng==null) return;
-    if (NAV && map.isStyleLoaded()) try{ smoothNear(lat,lng); }catch(e){}
+    if (NAV) try{ if (!map.getLayer('area') && map.getLayer('bld')) map.addLayer(areaLayer(),'bld'); smoothNear(lat,lng); paintArea(lat,lng,bearing==null||bearing<0?map.getBearing():bearing); }catch(e){ window.__err=String(e.stack); }
     var known = !(bearing==null||isNaN(bearing)||bearing<0), head = known ? bearing : map.getBearing();
     var v = (kmh||0)/3.6, T = 1000;
     if(v>2){
@@ -225,8 +225,8 @@
   // Map data stores a curve as a few straight pieces, and splits a street into separate lines. Here the pieces are read
   // from the map tile, joined back into whole streets, slip roads are eased out of the road they leave, and corners are
   // rounded (never moving a road more than about 3 m). Done once per map tile, then only the roads nearby are drawn.
-  var TW = {motorway:11,trunk:11,primary:11,secondary:9,tertiary:9,minor:7,service:7,living_street:7},
-      OW = {motorway:7.5,trunk:7.5,primary:7.5,secondary:6.5,tertiary:6.5,minor:6.5,service:6.5,living_street:6.5};
+  var TW = {motorway:11,trunk:11,primary:11,secondary:9,tertiary:8,minor:6.5,service:5,living_street:6},
+      OW = {motorway:7.5,trunk:7.5,primary:7.5,secondary:6.8,tertiary:6.5,minor:6,service:4.8,living_street:5.5};
   function readRoads(buf){          // just the road lines out of a vector tile
     var u = new Uint8Array(buf), td = new TextDecoder(), out = [], i = 0;
     function vi(){ var r=0, m=1, b; do { b=u[i++]; r+=(b&127)*m; m*=128; } while (b>127); return r; }
@@ -263,7 +263,7 @@
   function smoothRoads(lines, M){ var ext = lines.length ? lines[0].ext : 4096;
     function cutOff(q){ return q[0]<0||q[1]<0||q[0]>ext||q[1]>ext; }      // the map tile ends here, the road does not   // M = metres per tile unit; returns lines in tile units
     var U = 180/Math.PI, i;
-    lines.forEach(function(l){ if (l.o===-1){ l.p.reverse(); l.o=1; } l.w = l.o && l.ramp ? 6.6 : l.o ? OW[l.c] : TW[l.c]; });
+    lines.forEach(function(l){ if (l.o===-1){ l.p.reverse(); l.o=1; } l.w = l.o && l.ramp ? 5.5 : l.o ? OW[l.c] : TW[l.c]; });
     function dirs(a,b){ return Math.atan2(b[1]-a[1],b[0]-a[0])*U; }
     function index(){ var at = new Map(); lines.forEach(function(l){ if (l.p) l.p.forEach(function(q,k){ var id=q[0]*100003+q[1], e=at.get(id); if (!e) at.set(id,e=[]); e.push([l,k]); }); }); return at; }
     // The road that best leads into (end 0) or on from (end 1) line l: straightest, and driveable that way.
@@ -301,10 +301,12 @@
     var ends = lines.map(function(l){ return [0,1].map(function(end){
       var b = next(at, l, end); if (!b || b.l===l || b.a > (l.o||b.tip?70:40)) return [];
       var m = b.tip ? next(at, b.l, b.s>0?0:1) : null, own = !l.ramp && m && m.l===l;       // own: the two simply continue each other
-      var w = own ? walk(b.l.p, b.k, b.s, Math.min(HALF/M, clear(b.l.p, b.k, b.s)/2)) : []; if (!own) w.from = b; return w; }); });
+      var w = own ? walk(b.l.p, b.k, b.s, Math.min(HALF/M, clear(b.l.p, b.k, b.s)/2)) : []; if (!own) w.from = b; w.host = b.l;
+      w.len = 0; for (var i=0,q=b.l.p[b.k];i<w.length;i++){ w.len+=dist(q,w[i]); q=w[i]; } return w; }); });
     lines.forEach(function(l,n){ l.q = round(ends[n][0], l.p, ends[n][1], M, l.ramp?8:6, cutOff(l.p[0]), cutOff(l.p[l.p.length-1])); });
-    var done = lines.map(function(l,n){ return peel(l.q, ends[n], M); });
-    return lines.map(function(l,n){ return { o:l.o, w:l.w, ramp:l.ramp?1:0, p:trim(done[n], cutOff(l.p[0]), cutOff(l.p[l.p.length-1])) }; });
+    var done = lines.map(function(l,n){ return dense(peel(l.q, ends[n], M), 6/M); }), wide = widths(lines, ends, done, at, M);
+    return lines.map(function(l,n){ var a=cutOff(l.p[0]), b=cutOff(l.p[l.p.length-1]); done[n].forEach(function(q,k){ q[2]=wide[n][k]; });
+      return { o:l.o, w:l.w, ramp:l.ramp?1:0, capA:!a&&!ends[n][0].host, capB:!b&&!ends[n][1].host, p:trim(done[n], a, b) }; });
     // Past the tile edge a road's next bend is unknown, so keep only a few metres there; the next tile draws the rest.
     function trim(P, a, b){ var lo=-8/M, hi=ext+8/M;
       function inside(A,B){ var t0=0, t1=1;             // which part of a straight piece lies in the tile (plus the margin)
@@ -312,9 +314,36 @@
           var u=(lo-A[k])/d, v=(hi-A[k])/d; t0=Math.max(t0,Math.min(u,v)); t1=Math.min(t1,Math.max(u,v)); }
         return t0<t1 ? [t0,t1] : null; }
       function cut(P){ for (var z=P.length-1; z>0; z--){ var A=P[z-1], B=P[z], t=inside(A,B); if (!t) continue;
-          return t[1]>=1 ? P.slice(0,z+1) : P.slice(0,z).concat([[A[0]+(B[0]-A[0])*t[1],A[1]+(B[1]-A[1])*t[1]]]); }
+          return t[1]>=1 ? P.slice(0,z+1) : P.slice(0,z).concat([[A[0]+(B[0]-A[0])*t[1],A[1]+(B[1]-A[1])*t[1],B[2]]]); }
         return P; }
       if (b) P=cut(P); if (a) P=cut(P.slice().reverse()).reverse(); return P; }
+  }
+  function dense(P, step){ var out=[P[0].slice()]; for (var i=1;i<P.length;i++){ var a=P[i-1], b=P[i], n=Math.ceil(dist(a,b)/step); for (var k=1;k<=n;k++) out.push([a[0]+(b[0]-a[0])*k/n, a[1]+(b[1]-a[1])*k/n]); } return out; }
+  // How wide each road is at every point: never wider than the road it is laid over, slimmer where a neighbour runs close
+  // beside it so the median stays open, and always changing gradually.
+  function widths(lines, ends, done, at, M){
+    var grid = new Map(), C = 16/M;
+    done.forEach(function(P,n){ for (var i=0;i<P.length-1;i++){ var id=Math.floor((P[i][0]+P[i+1][0])/2/C)*9973+Math.floor((P[i][1]+P[i+1][1])/2/C), g=grid.get(id); if (!g) grid.set(id,g=[]); g.push([n,i]); } });
+    var num = new Map(); lines.forEach(function(l,n){ num.set(l,n); });
+    var meets = lines.map(function(l){ var m=[]; l.p.forEach(function(q){ (at.get(q[0]*100003+q[1])||[]).forEach(function(e){ if (e[0]!==l) m.push([num.get(e[0]),q]); }); }); return m; });
+    return done.map(function(P,n){
+      var l=lines[n], S=[0], W=[], i, k; for (i=1;i<P.length;i++) S[i]=S[i-1]+dist(P[i],P[i-1]); var T=S[P.length-1];
+      function over(e){ return !e.host ? -1 : e.from ? HALF/M : e.len; }
+      var a=over(ends[n][0]), b=over(ends[n][1]);
+      for (i=0;i<P.length;i++){
+        var w=l.w; if (S[i]<=a) w=Math.min(w,ends[n][0].host.w); if (T-S[i]<=b) w=Math.min(w,ends[n][1].host.w);
+        var A=P[Math.max(0,i-1)], B=P[Math.min(P.length-1,i+1)], L=dist(A,B)||1, dx=(B[0]-A[0])/L, dy=(B[1]-A[1])/L, cx=Math.floor(P[i][0]/C), cy=Math.floor(P[i][1]/C);
+        for (var gx=cx-1;gx<=cx+1;gx++) for (var gy=cy-1;gy<=cy+1;gy++) (grid.get(gx*9973+gy)||[]).forEach(function(e){
+          if (e[0]===n) return; var U=done[e[0]][e[1]], V=done[e[0]][e[1]+1], G=dist(U,V)||1;
+          if (Math.abs((V[0]-U[0])/G*dx+(V[1]-U[1])/G*dy) < 0.93) return;
+          var d=dist(nearestOnSeg(P[i],U,V),P[i])*M; if (d<3.5 || d>l.w+3.2) return;
+          for (k=0;k<meets[n].length;k++) if (meets[n][k][0]===e[0] && dist(meets[n][k][1],P[i])*M<45) return;   // these two are joining, not running side by side
+          w=Math.min(w, Math.max(4.6, d-2.8)); });
+        W[i]=w; }
+      for (i=1;i<P.length;i++) W[i]=Math.min(W[i], W[i-1]+(S[i]-S[i-1])*M*0.09);
+      for (i=P.length-2;i>=0;i--) W[i]=Math.min(W[i], W[i+1]+(S[i+1]-S[i])*M*0.09);
+      return W.map(function(w,i){ var s=0, t=0; for (var k=i;k>=0&&(S[i]-S[k])*M<12;k--){ var f=1-(S[i]-S[k])*M/12; s+=W[k]*f; t+=f; }
+        for (k=i+1;k<P.length&&(S[k]-S[i])*M<12;k++){ f=1-(S[k]-S[i])*M/12; s+=W[k]*f; t+=f; } return s/t; }); });
   }
   var HALF = 26;                    // a bend is eased over at most this many metres each side
   function dist(a,b){ return Math.hypot(a[0]-b[0],a[1]-b[1]); }
@@ -391,16 +420,69 @@
     Object.keys(tiles).forEach(function(id){ var q=id.split('_'); if (Math.abs(q[0]-X)>4 || Math.abs(q[1]-Y)>4) delete tiles[id]; });
     if (!smoothOn){ smoothOn=true; map.once('idle', swap); setTimeout(swap, 2500); }
   }
+  // All roads near the car are painted into one soft mask, and the screen shows a crisp edge around the whole shape.
+  // So overlaps, joints and width changes leave no marks, and inside corners come out rounded.
+  var area = { px:1536, res:0.3, dirty:false, ok:false, at:null };
+  function paintArea(lat, lng, head){
+    if (!smoothOn || !area.ok) return;
+    var kx=kxAt(lat), u=NT/(360*kx), r=head*Math.PI/180, X=llX(lng)+Math.sin(r)*75*u, Y=llY(lat)-Math.cos(r)*75*u;      // looks further ahead than behind
+    if (area.at && area.stamp===drawnAt && Math.hypot(X-area.at[0],Y-area.at[1]) < 60*u) return;
+    var t0=performance.now(), N=area.px, k=1/(area.res*u), half=N/2/k, x0=X-half, y0=Y-half, a=area.a, g=a.getContext('2d');
+    g.setTransform(1,0,0,1,0,0); g.fillStyle='#000'; g.fillRect(0,0,N,N); g.fillStyle='#fff';
+    var m=1/area.res, seen=15*u;
+    for (var id in tiles) (tiles[id].lines||[]).forEach(function(l){
+      if (l.b[0]>X+half+seen||l.b[2]<X-half-seen||l.b[1]>Y+half+seen||l.b[3]<Y-half-seen) return;
+      var G=l.g, n=G.length/3, L=[], R=[], i;
+      for (i=0;i<n;i++){ var x=(G[i*3]-x0)*k, y=(G[i*3+1]-y0)*k, p=Math.max(0,i-1)*3, q=Math.min(n-1,i+1)*3, dx=G[q]-G[p], dy=G[q+1]-G[p+1], d=Math.hypot(dx,dy)||1, w=(G[i*3+2]+0.9)/2*m;
+        L.push(x-dy/d*w, y+dx/d*w); R.push(x+dy/d*w, y-dx/d*w); }
+      for (i=0;i<n-1;i++){ g.beginPath(); g.moveTo(L[i*2],L[i*2+1]); g.lineTo(L[i*2+2],L[i*2+3]); g.lineTo(R[i*2+2],R[i*2+3]); g.lineTo(R[i*2],R[i*2+1]); g.fill(); }
+      [l.capA?0:-1, l.capB?n-1:-1].forEach(function(e){ if (e<0) return; g.beginPath(); g.arc((G[e*3]-x0)*k,(G[e*3+1]-y0)*k,(Math.min(6,G[e*3+2])-0.4)/2*m,0,7); g.fill(); });
+    });
+    // Soften, sharpen, soften again: the first pass rounds corners and closes slivers, the second gives an even edge to draw from.
+    var h=area.b.getContext('2d'); h.filter='blur('+(0.95*m).toFixed(2)+'px) contrast('+(2/area.res).toFixed(1)+')'; h.drawImage(a,0,0);
+    g.filter='blur('+(0.8*m).toFixed(2)+'px)'; g.drawImage(area.b,0,0); g.filter='none';
+    area.at=[X,Y]; area.stamp=drawnAt; area.box=[x0/NT,y0/NT,2*half/NT]; area.dirty=true; map.triggerRepaint();
+    area.ms=(area.ms||[]).concat(performance.now()-t0).slice(-4);
+    if (N===1536 && area.ms.length===4 && Math.min.apply(null,area.ms)>45){ area.px=1024; area.res=0.36; area.ms=[]; area.a.width=area.a.height=area.b.width=area.b.height=1024; }   // slow box: smaller patch, same sharpness
+  }
+  function areaLayer(){ return { id:'area', type:'custom', renderingMode:'2d',
+    onAdd:function(m, gl){ try{
+      if (!(window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext)) return;
+      function sh(t,s){ var o=gl.createShader(t); gl.shaderSource(o,s); gl.compileShader(o); if (!gl.getShaderParameter(o,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
+      var P=this.P=gl.createProgram();
+      gl.attachShader(P,sh(gl.VERTEX_SHADER,'#version 300 es\nin vec2 a; uniform mat4 m; out vec2 v; void main(){ v=a; gl_Position=m*vec4(a,0.,1.); }'));
+      gl.attachShader(P,sh(gl.FRAGMENT_SHADER,'#version 300 es\nprecision highp float; in vec2 v; uniform sampler2D t; out vec4 o;'
+        +'void main(){ float f=texture(t,v).r; vec2 e=min(v,1.-v); f*=smoothstep(0.,.04,min(e.x,e.y)); float w=max(fwidth(f)*.75,.004);'
+        +' float on=smoothstep(.5-w,.5+w,f), face=smoothstep(.71-w,.71+w,f), glow=smoothstep(.02,.5,f)*.25*(1.-on);'
+        +' vec3 c=mix(vec3(.231,.69,.902),vec3(.169,.239,.314),face); o=vec4(c*on+vec3(.1,.5,.8)*glow, on+glow*.6); }'));
+      gl.linkProgram(P); if (!gl.getProgramParameter(P,gl.LINK_STATUS)) throw new Error('link');
+      this.B=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,this.B); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);
+      this.V=gl.createVertexArray(); gl.bindVertexArray(this.V); var L=gl.getAttribLocation(P,'a'); gl.enableVertexAttribArray(L); gl.vertexAttribPointer(L,2,gl.FLOAT,false,0,0); gl.bindVertexArray(null);
+      this.T=gl.createTexture(); this.U=gl.getUniformLocation(P,'m'); area.aniso=gl.getExtension('EXT_texture_filter_anisotropic');
+      ['a','b'].forEach(function(k){ area[k]=document.createElement('canvas'); area[k].width=area[k].height=area.px; });
+      area.ok = 'filter' in area.b.getContext('2d');
+    }catch(e){ area.ok=false; area.err=String(e); } },
+    render:function(gl, M){ if (!area.box) return;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,this.T);
+      if (area.dirty){ area.dirty=false; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,area.a); gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        if (area.aniso) gl.texParameterf(gl.TEXTURE_2D,area.aniso.TEXTURE_MAX_ANISOTROPY_EXT,4); }
+      var b=area.box, q=new Float32Array(16); for (var i=0;i<4;i++){ q[i]=M[i]*b[2]; q[4+i]=M[4+i]*b[2]; q[8+i]=M[8+i]; q[12+i]=M[i]*b[0]+M[4+i]*b[1]+M[12+i]; }   // relative to the patch: no jitter
+      gl.useProgram(this.P); gl.uniformMatrix4fv(this.U,false,q); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(this.V); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); gl.bindVertexArray(null); } }; }
   function swap(){ if (ROADS.length===1) return; ROADS=['sr'];
+    if (area.ok && area.box){ ['sje','sjr','se'].forEach(function(k){ map.setLayoutProperty(k,'visibility','none'); }); map.setPaintProperty('sr','line-opacity',0); }
     TILED.forEach(function(a){ ['minor','mid','major'].forEach(function(k){ map.setLayoutProperty(a+k,'visibility','none'); }); }); }
   function loadTile(x, y, id){
     var e = tiles[id] = {t:performance.now()};
     fetch(tileUrl.replace('{z}',14).replace('{x}',x).replace('{y}',y)).then(function(r){ if (r.status===404||r.status===204) return null; if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function(buf){
       if (!buf || !buf.byteLength){ e.lines=[]; return; }
       var raw=readRoads(buf), ext=raw.length?raw[0].ext:4096, lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+0.5)/NT)))*180/Math.PI, n=Math.PI*2/NT;
-      e.lines = smoothRoads(raw, 360*kxAt(lat)/NT/ext).map(function(l){ var b=[1e9,1e9,-1e9,-1e9];
+      e.lines = smoothRoads(raw, 360*kxAt(lat)/NT/ext).map(function(l){ var b=[1e9,1e9,-1e9,-1e9]; l.g=[];
         l.p = l.p.map(function(q){ var gx=x+q[0]/ext, gy=y+q[1]/ext; b[0]=Math.min(b[0],gx); b[1]=Math.min(b[1],gy); b[2]=Math.max(b[2],gx); b[3]=Math.max(b[3],gy);
-          return [gx/NT*360-180, Math.atan(Math.sinh(Math.PI-gy*n))*180/Math.PI]; }); l.b=b; return l; });
+          l.g.push(gx,gy,q[2]); return [gx/NT*360-180, Math.atan(Math.sinh(Math.PI-gy*n))*180/Math.PI]; }); l.b=b; return l; });
       e.raw = raw.length;
     }).catch(function(){ e.bad=true; });
   }
@@ -430,9 +512,9 @@
   function roadAhead(p, brg){
     var el = map.getContainer(), W = el.clientWidth, H = el.clientHeight, kx = kxAt(p[1]), lines = [];
     eachLine(map.queryRenderedFeatures([[W*0.12,H*0.04],[W*0.88,H]],{layers:ROADS}), function(l, pr){
-      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; }); m.ramp = pr.ramp===1;
+      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; }); m.ramp = pr.ramp===1; m.w = pr.w||7;
       if (one !== -1) lines.push(m);
-      if (one !== 1) lines.push(m.slice().reverse());
+      if (one !== 1){ var z = m.slice().reverse(); z.ramp = m.ramp; z.w = m.w; lines.push(z); }
     });
     var at = [0,0], dir = brg, out = [], len = 0, first = true;
     for (var n=0; n<40 && len<85; n++){
@@ -442,7 +524,7 @@
         if (d > (first?4:1.6) || Math.hypot(B[0]-q[0],B[1]-q[1]) < 0.7) continue;
         var a = angDiff(Math.atan2(B[0]-A[0],B[1]-A[1])*180/Math.PI, dir);
         if (a > 42) continue;
-        var sc = a + d*4 + (lines[i].ramp?14:0);           // straight on, unless we are already on the slip road
+        var sc = a + d*4 + (lines[i].ramp?14:0) + (11-lines[i].w)*3;           // straight on, unless we are already on the slip road
         if (sc < bs){ bs = sc; best = {q:q, l:lines[i], k:k}; }
       }
       if (!best) break;

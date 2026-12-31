@@ -21,6 +21,16 @@
     -webkit-mask-image:linear-gradient(90deg,transparent 1%,#000 24%,#000 76%,transparent 99%);mask-image:linear-gradient(90deg,transparent 1%,#000 24%,#000 76%,transparent 99%)}
   body.nav #map{-webkit-mask-image:linear-gradient(180deg,transparent 3%,#000 38%,#000 84%,transparent 99%);mask-image:linear-gradient(180deg,transparent 3%,#000 38%,#000 84%,transparent 99%)}
   body.nav #ring,body.nav #nwrap{display:none}
+  /* street name, tail lights, light arrows (navigation look only) */
+  @font-face{font-family:SoraM;src:url(./sora-medium.ttf)}
+  #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #street{position:fixed;left:50%;top:5%;max-width:62%;transform:translateX(-50%);z-index:7;font:500 17px SoraM,system-ui;color:#eaf6fd;
+    letter-spacing:.3px;white-space:nowrap;opacity:0;transition:opacity .5s;pointer-events:none}
+  #street span{display:block;overflow:hidden;text-overflow:ellipsis}
+  #street i{display:block;height:2px;margin-top:6px;background:linear-gradient(90deg,transparent,#36c3ff,transparent)}
+  .tail{position:absolute;top:59%;width:42px;height:26px;transform:translate(-50%,-50%);opacity:0;transition:opacity .18s;
+    background:radial-gradient(closest-side,rgba(255,96,80,1),rgba(255,30,30,.55) 40%,transparent)}
+  .braking .tail{opacity:1}
 </style>
 </head>
 <body>
@@ -97,7 +107,8 @@
     { id:'green', type:'fill', source:'omt', 'source-layer':'landcover',
       filter:['in','class','wood','grass','park','scrub','meadow','forest'], paint:{'fill-color':'#0b1712','fill-opacity':0.6} },
     { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{'fill-color':'#0a1c30'} },
-  ].concat(pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r);   // glowing kerbs under the road surface
+  ].concat(NAV ? [{ id:'names', type:'line', source:'omt', 'source-layer':'transportation_name', minzoom:13,
+      paint:{'line-opacity':0,'line-width':4} }] : [], pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r);   // glowing kerbs under the road surface
   // Buildings are quiet, low context: height capped so a tower can never hide the road.
   layers.push({ id:'bld', type:'fill-extrusion', source:'omt', 'source-layer':'building', minzoom:14,
     paint:{ 'fill-extrusion-color': NAV?'#1a2431':'#141b25',
@@ -182,9 +193,119 @@
       lat += m*Math.cos(r)/110540; lng += m*Math.sin(r)/(111320*Math.cos(lat*Math.PI/180));
     }
     var s = snap(lng,lat,head,v<1.6,known);
+    if (NAV){
+      speed = kmh||0;
+      try{
+        if (!window.__noArrows && speed > 4 && s.b != null){ var nx = roadAhead(s.p, s.b); if (nx){ backfill(nx, s.b, v); path = nx; pathT = performance.now(); } else path = null; }
+        if (!window.__noNames) streetName(s.p, s.b==null?head:s.b);
+      }catch(e){}
+    }
     map.easeTo({ center:s.p, zoom:ZOOM, pitch:PITCH, bearing:s.b==null?head:s.b,
       offset:[0, map.getContainer().clientHeight*(CARY-0.5)], duration:T, easing:function(t){return t;} });
   };
+
+  // ---- navigation extras: light arrows along the road ahead, street name, tail lights ----
+  var fx = null, path = null, pathT = 0, speed = 0, phase = 0, glow = 0, tick = 0;
+  var KY = 110540, kxAt = function(lat){ return 111320*Math.cos(lat*Math.PI/180); };
+  if (NAV) {
+    fx = document.createElement('canvas'); fx.id = 'fx'; document.getElementById('frame').appendChild(fx);
+    var st = document.createElement('div'); st.id = 'street'; st.innerHTML = '<span></span><i></i>'; document.body.appendChild(st);
+    ['17%','83%'].forEach(function(x){ var t = document.createElement('div'); t.className = 'tail'; t.style.left = x; carEl.appendChild(t); });
+    window.setBrake = function(on){ carEl.classList.toggle('braking', !!on); };
+    map.on('render', drawArrows);
+  }
+  window.setExtras = function(arrows, names){
+    if (!NAV) return;
+    window.__noArrows = !arrows; window.__noNames = !names;
+    if (!names) document.getElementById('street').style.opacity = 0;
+  };
+  function eachLine(fs, cb){
+    fs.forEach(function(f){ var g = f.geometry; if (!g) return;
+      (g.type==='LineString' ? [g.coordinates] : g.type==='MultiLineString' ? g.coordinates : []).forEach(function(l){ cb(l, f.properties); }); });
+  }
+  // Follow the road we are on from the car forward, piece by piece, never against one-way traffic.
+  // Works in metres around the car. Stops where the road stops (a T-junction): it cannot know which way we'll turn.
+  function roadAhead(p, brg){
+    var el = map.getContainer(), W = el.clientWidth, H = el.clientHeight, kx = kxAt(p[1]), lines = [];
+    eachLine(map.queryRenderedFeatures([[W*0.12,H*0.04],[W*0.88,H]],{layers:ROADS}), function(l, pr){
+      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; });
+      if (one !== -1) lines.push(m);
+      if (one !== 1) lines.push(m.slice().reverse());
+    });
+    var at = [0,0], dir = brg, out = [], len = 0, first = true;
+    for (var n=0; n<40 && len<85; n++){
+      var best = null, bs = 1e9;
+      for (var i=0;i<lines.length;i++) for (var k=0;k<lines[i].length-1;k++){
+        var A = lines[i][k], B = lines[i][k+1], q = nearestOnSeg(at,A,B), d = Math.hypot(q[0]-at[0],q[1]-at[1]);
+        if (d > (first?4:1.6) || Math.hypot(B[0]-q[0],B[1]-q[1]) < 0.7) continue;
+        var a = angDiff(Math.atan2(B[0]-A[0],B[1]-A[1])*180/Math.PI, dir);
+        if (a > 42) continue;
+        if (a + d*4 < bs){ bs = a + d*4; best = {q:q, l:lines[i], k:k}; }
+      }
+      if (!best) break;
+      if (first){ out.push(best.q); first = false; }
+      for (var j=best.k+1; j<best.l.length && len<85; j++){
+        var o = out[out.length-1], c = best.l[j], s = Math.hypot(c[0]-o[0],c[1]-o[1]);
+        if (s < 0.2) continue;
+        var nd = Math.atan2(c[0]-o[0],c[1]-o[1])*180/Math.PI;
+        out.push(c); len += s; dir = nd;
+      }
+      at = out[out.length-1];
+    }
+    return out.length > 1 ? {o:p, kx:kx, pts:out} : null;
+  }
+  // The car is still gliding toward the new fix, so extend the path straight back to cover it.
+  function backfill(pa, brg, v){ var r = brg*Math.PI/180, b = v*1.5+4, f = pa.pts[0]; pa.pts.unshift([f[0]-Math.sin(r)*b, f[1]-Math.cos(r)*b]); }
+  function along(P, s){          // point and direction s metres along the path
+    for (var i=0;i<P.length-1;i++){ var dx=P[i+1][0]-P[i][0], dy=P[i+1][1]-P[i][1], L=Math.hypot(dx,dy);
+      if (s <= L) return [P[i][0]+dx*s/L, P[i][1]+dy*s/L, dx/L, dy/L]; s -= L; }
+    return null;
+  }
+  function drawArrows(){
+    var now = performance.now(), dt = Math.min(0.1,(now-tick)/1000); tick = now;
+    var W = fx.clientWidth, H = fx.clientHeight, r = 1.25, g = fx.getContext('2d');
+    if (fx.width !== Math.round(W*r)) { fx.width = Math.round(W*r); fx.height = Math.round(H*r); }
+    var want = path && !window.__noArrows && speed > 6 && now-pathT < 4000;
+    glow += ((want?1:0)-glow)*Math.min(1,dt*3);
+    g.setTransform(r,0,0,r,0,0); g.clearRect(0,0,W,H);
+    if (!path || glow < 0.02) return;
+    var GAP = 9; phase = (phase + (4 + speed*0.16)*dt) % GAP;      // m/s relative to the car: quicker as we go faster
+    var c = map.unproject([W/2, H*CARY]), me = [(c.lng-path.o[0])*path.kx,(c.lat-path.o[1])*KY], s0 = 0, bd = 1e9, acc = 0, P = path.pts;
+    for (var i=0;i<P.length-1;i++){ var q = nearestOnSeg(me,P[i],P[i+1]), d = Math.hypot(q[0]-me[0],q[1]-me[1]);
+      if (d < bd-0.01){ bd = d; s0 = acc + Math.hypot(q[0]-P[i][0],q[1]-P[i][1]); } acc += Math.hypot(P[i+1][0]-P[i][0],P[i+1][1]-P[i][1]); }
+    if (s0 < 0.01) s0 = -bd;                                          // still short of where the path begins
+    function px(x,y){ return map.project([path.o[0]+x/path.kx, path.o[1]+y/KY]); }
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (var k=0;k<7;k++){
+      var ahead = 7 + phase + k*GAP, a = along(P, s0+ahead); if (s0+ahead < 0 || !a) continue;
+      var w = 1.9, b = 2.6, l = px(a[0]-a[3]*w-a[2]*b, a[1]+a[2]*w-a[3]*b), t = px(a[0],a[1]), z = px(a[0]+a[3]*w-a[2]*b, a[1]-a[2]*w-a[3]*b);
+      var al = glow * Math.min(1,(ahead-7)/5) * Math.max(0,1-(ahead-7)/(7*GAP)), wide = Math.abs(z.x-l.x);
+      g.beginPath(); g.moveTo(l.x,l.y); g.lineTo(t.x,t.y); g.lineTo(z.x,z.y);
+      g.strokeStyle = 'rgba(25,184,255,'+(al*0.28)+')'; g.lineWidth = wide*0.17; g.stroke();
+      g.strokeStyle = 'rgba(150,232,255,'+al+')'; g.lineWidth = Math.max(1,wide*0.055); g.stroke();
+    }
+  }
+  // Street name: the named line under the car running our way. Must agree twice before it changes,
+  // so passing a side street never flashes its name; unnamed roads fade to nothing.
+  var shown = '', cand = '', hits = 0;
+  function streetName(p, brg){
+    var pt = map.project(p), kx = kxAt(p[1]), best = '', bs = 1e9;
+    eachLine(map.queryRenderedFeatures([[pt.x-140,pt.y-90],[pt.x+140,pt.y+90]],{layers:['names']}), function(l, pr){
+      var nm = pr.name || pr['name:latin'] || pr.ref; if (!nm) return;
+      for (var i=0;i<l.length-1;i++){
+        var q = nearestOnSeg(p,l[i],l[i+1]), d = metres(q,p); if (d > 9) continue;
+        var a = angDiff(Math.atan2((l[i+1][0]-l[i][0])*kx,(l[i+1][1]-l[i][1])*KY)*180/Math.PI, brg); if (a > 90) a = 180-a;
+        if (a < 30 && d+a*0.1 < bs){ bs = d+a*0.1; best = nm; }
+      }
+    });
+    best = best.replace(/^Jalan\s+/i,'Jl. ').replace(/^Jln?\.?\s+/i,'Jl. ');
+    if (best === cand) hits++; else { cand = best; hits = 1; }
+    if (hits >= (best?2:4) && best !== shown){ shown = best;
+      var el = document.getElementById('street');
+      if (best) el.firstChild.textContent = best;
+      el.style.opacity = best && !window.__noNames ? 1 : 0; }
+    else if (shown && !window.__noNames) document.getElementById('street').style.opacity = 1;
+  }
 
   // Demo motion for browser/no-GPS; the app calls setPos() once it has a fix.
   var pts=[[106.8451,-6.2180],[106.8457,-6.2171],[106.8462,-6.2162],[106.8470,-6.2154],[106.8479,-6.2147]];

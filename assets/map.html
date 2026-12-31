@@ -90,6 +90,8 @@
       map.setPaintProperty('r1-'+k,'line-width',mw(w,3)); map.setPaintProperty('e1-'+k,'line-width',mw(w+0.9,4));
       var j = Math.min(JOINT[k], max-1.2);
       map.setPaintProperty('rs-'+k,'line-width',mw(j,1)); map.setPaintProperty('es-'+k,'line-width',mw(j+0.9,1)); }
+    map.setPaintProperty('sje','line-width',sw(max,1.2,0.9)); map.setPaintProperty('sjr','line-width',sw(max,1.2,0));
+    map.setPaintProperty('se','line-width',sw(max,0,0.9)); map.setPaintProperty('sr','line-width',sw(max,0,0));
   }
   var pMinor = pair('minor', MINOR, NAV?'#3a7ba3':'#2a3a4a', NAV?'#223040':'#4a5a6a', 7,  3.2, 2.2),
       pMid   = pair('mid',   MID,   NAV?'#3a93c4':'#35506a', NAV?'#28394a':'#6d8296', 9,  4.4, 3.2),
@@ -103,19 +105,32 @@
   seam(pMid,'mid',MID,NAV?'#3a93c4':'#35506a',NAV?'#28394a':'#6d8296');
   seam(pMajor,'major',MAJOR,NAV?'#3fc0f5':'#3f7fa6',NAV?'#2f4356':'#9db6ca');
   var ROADS = ['r-major','r1-major','r-mid','r1-mid','r-minor','r1-minor'];
+  var TILED = ['es-','rs-','e-','e1-','r-','r1-'];   // the plain roads above; in navigation the smooth ones take over once ready
+  // Smooth roads (navigation): every road one colour, width carried by each road in metres (w), one-way sides capped by the median.
+  function sw(max, cut, rim){
+    var w = ['case',['==',['get','o'],0], ['get','w'], ['min',['get','w'],max]];
+    w = ['+', cut ? ['-', ['min',w,Math.min(6.5,max)], cut] : w, rim];            // joints stay inside the narrowest road they could meet
+    return ['interpolate',['exponential',2],['zoom'], 14,['*',w,0.21], 22,['*',w,53.9]];
+  }
+  function smoothRoad(id, color, cut, rim, cap){
+    return { id:id, type:'line', source:'smooth', layout:{'line-cap':cap,'line-join':'round'}, paint:{'line-color':color,'line-width':sw(7.5,cut,rim)} };
+  }
   var layers = [
     { id:'bg', type:'background', paint:{'background-color':'#05070a'} },
     { id:'green', type:'fill', source:'omt', 'source-layer':'landcover',
       filter:['in','class','wood','grass','park','scrub','meadow','forest'], paint:{'fill-color':'#0b1712','fill-opacity':0.6} },
     { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{'fill-color':'#0a1c30'} },
   ].concat(NAV ? [{ id:'names', type:'line', source:'omt', 'source-layer':'transportation_name', minzoom:13,
-      paint:{'line-opacity':0,'line-width':4} }] : [], pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r);   // glowing kerbs under the road surface
+      paint:{'line-opacity':0,'line-width':4} }] : [], pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r,
+    NAV ? [smoothRoad('sje','#3bb0e6',1.2,0.9,'round'), smoothRoad('sjr','#2b3d50',1.2,0,'round'),
+           smoothRoad('se','#3bb0e6',0,0.9,'butt'), smoothRoad('sr','#2b3d50',0,0,'butt')] : []);   // glowing kerbs under the road surface
   // Buildings are quiet, low context: height capped so a tower can never hide the road.
   layers.push({ id:'bld', type:'fill-extrusion', source:'omt', 'source-layer':'building', minzoom:14,
     paint:{ 'fill-extrusion-color': NAV?'#1a2431':'#141b25',
       'fill-extrusion-height':['min',['coalesce',['get','render_height'],5], NAV?7:5],
       'fill-extrusion-base':0, 'fill-extrusion-opacity': NAV?0.55:0.5 } });
   var style = { version:8, sources:{ omt:omt }, layers:layers };
+  if (NAV) style.sources.smooth = { type:'geojson', data:{type:'FeatureCollection',features:[]}, maxzoom:16, tolerance:0, buffer:64 };
 
   var map = new maplibregl.Map({
     container:'map', style:style,
@@ -168,7 +183,7 @@
             var df=known?angDiff(br,head):0;
             if(one) segs.push({p:q,b:br});
             if(d>25 || (one && df>110)) continue;                  // against traffic: not our road
-            var s=d+(slow?0.05:0.4)*df;                            // a crossing street loses to the one we drive on
+            var s=d+(slow?0.05:0.4)*df+(fs[i].properties.ramp===1?1.5:0);                            // a crossing street loses to the one we drive on
             if(last && angDiff(last.b,br)<30 && Math.abs(off(last.p,last.b,q))<3) s-=5;   // stay on the line we were on
             if(s<bs){ bs=s; out={p:q, b:(slow||df<30)?br:null, one:one}; }
           }
@@ -187,6 +202,7 @@
   // Android bridge. kmh + age (ms since the fix) let the map show where the car IS, not where it was.
   window.setPos = function(lat,lng,bearing,kmh,age){
     if(lat==null||lng==null) return;
+    if (NAV && map.isStyleLoaded()) try{ smoothNear(lat,lng); }catch(e){}
     var known = !(bearing==null||isNaN(bearing)||bearing<0), head = known ? bearing : map.getBearing();
     var v = (kmh||0)/3.6, T = 1000;
     if(v>2){
@@ -204,6 +220,190 @@
     map.easeTo({ center:s.p, zoom:ZOOM, pitch:PITCH, bearing:s.b==null?head:s.b,
       offset:[0, map.getContainer().clientHeight*(CARY-0.5)], duration:T, easing:function(t){return t;} });
   };
+
+  // ---- smooth roads ----
+  // Map data stores a curve as a few straight pieces, and splits a street into separate lines. Here the pieces are read
+  // from the map tile, joined back into whole streets, slip roads are eased out of the road they leave, and corners are
+  // rounded (never moving a road more than about 3 m). Done once per map tile, then only the roads nearby are drawn.
+  var TW = {motorway:11,trunk:11,primary:11,secondary:9,tertiary:9,minor:7,service:7,living_street:7},
+      OW = {motorway:7.5,trunk:7.5,primary:7.5,secondary:6.5,tertiary:6.5,minor:6.5,service:6.5,living_street:6.5};
+  function readRoads(buf){          // just the road lines out of a vector tile
+    var u = new Uint8Array(buf), td = new TextDecoder(), out = [], i = 0;
+    function vi(){ var r=0, m=1, b; do { b=u[i++]; r+=(b&127)*m; m*=128; } while (b>127); return r; }
+    function skip(t){ if (t===0) vi(); else if (t===1) i+=8; else if (t===2){ var n=vi(); i+=n; } else if (t===5) i+=4; else throw new Error('tile'); }
+    while (i < u.length){
+      var tg = vi(); if (tg !== 26){ skip(tg&7); continue; }
+      var end = vi(); end += i; var name='', feats=[], keys=[], vals=[], ext=4096;
+      while (i < end){
+        var t = vi(), f = t>>3;
+        if (f===1 || f===3){ var n=vi(), s=td.decode(u.subarray(i,i+n)); i+=n; if (f===1){ name=s; if (s!=='transportation'){ i=end; } } else keys.push(s); }
+        else if (f===2){ var n2=vi(); feats.push([i,i+n2]); i+=n2; }
+        else if (f===4){ var e2=vi(); e2+=i; var v=null; while (i<e2){ var q=vi();
+            if ((q>>3)===1){ var n3=vi(); v=td.decode(u.subarray(i,i+n3)); i+=n3; }
+            else if ((q&7)===0){ var i0=i, x=vi(); v = (q>>3)===6 ? ((x%2) ? -(x+1)/2 : x/2) : x;
+              if (i-i0===10){ v=1; for (var z=0,m2=1;z<9;z++,m2*=128) v+=(127-(u[i0+z]&127))*m2; v=-v; } } /* negative numbers fill ten bytes */ else skip(q&7); } vals.push(v); }
+        else if (f===5) ext = vi(); else skip(t&7);
+      }
+      i = end; if (name !== 'transportation') continue;
+      feats.forEach(function(r){ i = r[0]; var type=0, tags=[], geo=null;
+        while (i < r[1]){ var t=vi(), f=t>>3; if (f===3) type=vi(); else if (f===2){ var e=vi(); e+=i; while(i<e) tags.push(vi()); } else if (f===4){ var g=vi(); geo=[i,i+g]; i+=g; } else skip(t&7); }
+        if (type!==2 || !geo) return;
+        var pr={}; for (var k=0;k<tags.length;k+=2) pr[keys[tags[k]]] = vals[tags[k+1]];
+        if (!TW[pr['class']]) return;
+        i = geo[0]; var x=0,y=0,line=null,zz=function(){ var a=vi(); return a%2 ? -(a+1)/2 : a/2; };
+        while (i < geo[1]){ var cmd=vi(), n=cmd>>3; cmd&=7;
+          for (var a=0;a<n;a++){ if (cmd===7) break; x+=zz(); y+=zz();
+            if (cmd===1){ line=[]; out.push({c:pr['class'], o:pr.oneway===1?1:pr.oneway===-1?-1:0, ramp:pr.ramp===1, p:line, ext:ext}); }
+            var l=line[line.length-1]; if (!l||l[0]!==x||l[1]!==y) line.push([x,y]); } }
+      });
+      i = end;
+    }
+    return out.filter(function(l){ return l.p.length>1; });
+  }
+  function smoothRoads(lines, M){ var ext = lines.length ? lines[0].ext : 4096;
+    function cutOff(q){ return q[0]<0||q[1]<0||q[0]>ext||q[1]>ext; }      // the map tile ends here, the road does not   // M = metres per tile unit; returns lines in tile units
+    var U = 180/Math.PI, i;
+    lines.forEach(function(l){ if (l.o===-1){ l.p.reverse(); l.o=1; } l.w = l.o && l.ramp ? 6.6 : l.o ? OW[l.c] : TW[l.c]; });
+    function dirs(a,b){ return Math.atan2(b[1]-a[1],b[0]-a[0])*U; }
+    function index(){ var at = new Map(); lines.forEach(function(l){ if (l.p) l.p.forEach(function(q,k){ var id=q[0]*100003+q[1], e=at.get(id); if (!e) at.set(id,e=[]); e.push([l,k]); }); }); return at; }
+    // The road that best leads into (end 0) or on from (end 1) line l: straightest, and driveable that way.
+    function next(at, l, end){
+      var P=l.p, n = end ? P.length-1 : 0, N=P[n], out = end ? dirs(P[n-1],N) : dirs(P[1],N), best=null, ba=1e9;
+      (at.get(N[0]*100003+N[1])||[]).forEach(function(e){
+        [-1,1].forEach(function(s){
+          var m=e[0], k=e[1]+s; if (k<0 || k>=m.p.length || (m===l && Math.abs(k-n)<2)) return;
+          if (m.o && l.o && ((s>0) !== !!end)) return;                 // against one-way traffic
+          var a = angDiff(dirs(N,m.p[k]), out);
+          if (a < ba){ ba=a; best={l:m, k:e[1], s:s, a:a, tip:(s>0?e[1]===0:e[1]===m.p.length-1)}; }
+        });
+      });
+      return best;
+    }
+    // 1. Join pieces of the same street that simply carry on into each other.
+    var at = index(), queue = lines.slice(), guard = 0;
+    while (queue.length && guard++ < 60000){
+      var l = queue.pop(); if (!l.p) continue;
+      var b = next(at, l, 1); if (!b || !b.tip || b.a>75 || b.l===l || b.l.w!==l.w || b.l.o!==l.o) continue;
+      var back = next(at, b.l, b.s>0 ? 0 : 1); if (!back || back.l!==l || back.k!==l.p.length-1) continue;
+      var add = b.s>0 ? b.l.p : b.l.p.slice().reverse(), base = l.p.length-1;
+      b.l.p.forEach(function(q){ var e=at.get(q[0]*100003+q[1]); for (var z=e.length-1;z>=0;z--) if (e[z][0]===b.l) e.splice(z,1); });
+      for (i=1;i<add.length;i++){ l.p.push(add[i]); at.get(add[i][0]*100003+add[i][1]).push([l,base+i]); }
+      b.l.p = null; queue.push(l);
+    }
+    lines = lines.filter(function(l){ return l.p; }); at = index();
+    // 2. Drop points that are only rounding noise, but keep every point where roads meet.
+    lines.forEach(function(l){ var out=[l.p[0]], from=0;
+      for (var k=1;k<l.p.length;k++){ var e=at.get(l.p[k][0]*100003+l.p[k][1]);
+        if (k===l.p.length-1 || e.length>1){ out=out.concat(thin(l.p.slice(from,k+1), 0.45/M).slice(1)); from=k; } }
+      l.p=out; });
+    lines = lines.filter(function(l){ return l.p.length>1; }); at = index();
+    // 3. Where a road leaves or joins another at a gentle angle, start it further back along that road, so it peels away.
+    var ends = lines.map(function(l){ return [0,1].map(function(end){
+      var b = next(at, l, end); if (!b || b.l===l || b.a > (l.o||b.tip?70:40)) return [];
+      var m = b.tip ? next(at, b.l, b.s>0?0:1) : null, own = !l.ramp && m && m.l===l;       // own: the two simply continue each other
+      var w = own ? walk(b.l.p, b.k, b.s, Math.min(HALF/M, clear(b.l.p, b.k, b.s)/2)) : []; if (!own) w.from = b; return w; }); });
+    lines.forEach(function(l,n){ l.q = round(ends[n][0], l.p, ends[n][1], M, l.ramp?8:6, cutOff(l.p[0]), cutOff(l.p[l.p.length-1])); });
+    var done = lines.map(function(l,n){ return peel(l.q, ends[n], M); });
+    return lines.map(function(l,n){ return { o:l.o, w:l.w, ramp:l.ramp?1:0, p:trim(done[n], cutOff(l.p[0]), cutOff(l.p[l.p.length-1])) }; });
+    // Past the tile edge a road's next bend is unknown, so keep only a few metres there; the next tile draws the rest.
+    function trim(P, a, b){ var lo=-8/M, hi=ext+8/M;
+      function inside(A,B){ var t0=0, t1=1;             // which part of a straight piece lies in the tile (plus the margin)
+        for (var k=0;k<2;k++){ var d=B[k]-A[k]; if (Math.abs(d)<1e-9){ if (A[k]<lo||A[k]>hi) return null; continue; }
+          var u=(lo-A[k])/d, v=(hi-A[k])/d; t0=Math.max(t0,Math.min(u,v)); t1=Math.min(t1,Math.max(u,v)); }
+        return t0<t1 ? [t0,t1] : null; }
+      function cut(P){ for (var z=P.length-1; z>0; z--){ var A=P[z-1], B=P[z], t=inside(A,B); if (!t) continue;
+          return t[1]>=1 ? P.slice(0,z+1) : P.slice(0,z).concat([[A[0]+(B[0]-A[0])*t[1],A[1]+(B[1]-A[1])*t[1]]]); }
+        return P; }
+      if (b) P=cut(P); if (a) P=cut(P.slice().reverse()).reverse(); return P; }
+  }
+  var HALF = 26;                    // a bend is eased over at most this many metres each side
+  function dist(a,b){ return Math.hypot(a[0]-b[0],a[1]-b[1]); }
+  function turnAt(P,i){ var a=Math.atan2(P[i][1]-P[i-1][1],P[i][0]-P[i-1][0]), b=Math.atan2(P[i+1][1]-P[i][1],P[i+1][0]-P[i][0]), t=Math.abs(a-b); return t>Math.PI?2*Math.PI-t:t; }
+  function clear(P,i,s){            // straight run from point i to the next bend (or the end of the road)
+    var d=0; while (i+s>=0 && i+s<P.length){ d+=dist(P[i],P[i+s]); i+=s; if (i===0||i===P.length-1||turnAt(P,i)>=0.05) break; } return d; }
+  function walk(P,i,s,len){         // the points met going that far along
+    var out=[]; while (len>1e-6 && i+s>=0 && i+s<P.length){ var a=P[i], b=P[i+s], d=dist(a,b), r=Math.min(1,len/d); out.push([a[0]+(b[0]-a[0])*r,a[1]+(b[1]-a[1])*r]); len-=d; i+=s; } return out; }
+  function thin(P, tol){
+    var keep=[], st=[[0,P.length-1]]; keep[0]=keep[P.length-1]=1;
+    while (st.length){ var s=st.pop(), a=P[s[0]], b=P[s[1]], m=0, at=-1;
+      for (var i=s[0]+1;i<s[1];i++){ var q=nearestOnSeg(P[i],a,b), d=dist(P[i],q); if (d>m){ m=d; at=i; } }
+      if (m>tol){ keep[at]=1; st.push([s[0],at],[at,s[1]]); } }
+    return P.filter(function(_,i){ return keep[i]; });
+  }
+  // A road leaving another blends away gradually: each point becomes the average of the road around it.
+  function peel(P, ends, M){
+    [1,0].forEach(function(end){ var b=ends[end].from; if (!b) return;
+      var Q=b.l.q, N=b.l.p[b.k], bi=0, bd=1e9, bp=N;             // where on the finished curve of that road we leave it
+      for (var i=0;i<Q.length-1;i++){ var q=nearestOnSeg(N,Q[i],Q[i+1]), d=dist(q,N); if (d<bd){ bd=d; bi=i; bp=q; } }
+      var side = b.s>0 ? [bp].concat(Q.slice(bi+1)) : [bp].concat(Q.slice(0,bi+1).reverse());
+      side = side.filter(function(q,i){ return !i || dist(q,side[i-1])>1e-6; });
+      var ext = side.length>1 ? walk(side,0,1,HALF/M).reverse() : []; if (!ext.length) return;
+      if (end) P = P.slice().reverse();
+      P = blend(ext.concat(P), M);
+      if (end) P = P.reverse(); });
+    return P;
+  }
+  function blend(P, M){
+    var S=[0], i, L=(HALF+44)/M, out=[], k=1; for (i=1;i<P.length;i++) S[i]=S[i-1]+dist(P[i],P[i-1]);
+    var T=S[S.length-1]; L=Math.min(L,T);
+    function at(s){ while (k>1 && S[k-1]>s) k--; while (k<P.length-1 && S[k]<s) k++; var r=(s-S[k-1])/((S[k]-S[k-1])||1); return [P[k-1][0]+(P[k][0]-P[k-1][0])*r,P[k-1][1]+(P[k][1]-P[k-1][1])*r]; }
+    for (var s=0; s<L; s+=2.5/M){ var w=Math.min(17/M, s, (L-s)*0.6), x=0, y=0;
+      for (i=-6;i<=6;i++){ var q=at(s+w*i/6); x+=q[0]; y+=q[1]; } out.push([x/13,y/13]); }
+    for (i=0;i<P.length;i++) if (S[i]>=L) out.push(P[i]);
+    return out;
+  }
+  // Every bend becomes a curve that starts and ends along the road. Two roads sharing a bend get the very same curve.
+  function round(pre, road, post, M, give, openA, openB){
+    var P=pre.slice().reverse().concat(road,post), first=pre.length, last=first+road.length-1, S=[0], out=[], i, cuts=[];
+    for (i=1;i<P.length;i++) S[i]=S[i-1]+dist(P[i],P[i-1]);
+    function room(i,s){             // half the way to the next bend; an eased-in end is already half
+      var k=i; while (k+s>=0 && k+s<P.length){ k+=s; if (k===0||k===P.length-1) break; if (k===first||k===last||turnAt(P,k)>=0.05) break; }
+      var d=Math.abs(S[k]-S[i]); return (k<first||k>last||(k===first&&openA)||(k===last&&openB)) ? d : d/2; }
+    function pt(s){ var k=1; while (k<P.length-1 && S[k]<s) k++; var r=(s-S[k-1])/((S[k]-S[k-1])||1); return [P[k-1][0]+(P[k][0]-P[k-1][0])*r,P[k-1][1]+(P[k][1]-P[k-1][1])*r]; }
+    for (i=1;i<P.length-1;i++){ var t=turnAt(P,i); if (t<0.05||t>2.6) continue;
+      cuts.push([i,Math.min(room(i,-1),room(i,1),HALF/M,give/M/Math.sin(t/2)),t]); }
+    var c=0; for (i=0;i<P.length;i++){
+      while (c<cuts.length && S[cuts[c][0]]+cuts[c][1] < S[i]-1e-9 && cuts[c][0]<i) c++;
+      var q=cuts[c], z=cuts[c-1];
+      if (q && q[0]===i){ var d=q[1], a=pt(S[i]-d), b=pt(S[i]+d), n=Math.max(3,Math.min(24,Math.ceil(q[2]/0.045)));
+        for (var k=0;k<=n;k++){ var u=k/n, w0=(1-u)*(1-u), w1=2*u*(1-u), w2=u*u; out.push([a[0]*w0+P[i][0]*w1+b[0]*w2, a[1]*w0+P[i][1]*w1+b[1]*w2]); } }
+      else if (!(q && Math.abs(S[i]-S[q[0]])<q[1]) && !(z && Math.abs(S[i]-S[z[0]])<z[1])) out.push(P[i]);
+    }
+    return out;
+  }
+  var NT = 16384, tiles = {}, drawnAt = null, smoothOn = false, tileUrl = OFFLINE ? omt.tiles[0] : null;
+  function llX(lng){ return (lng+180)/360*NT; }
+  function llY(lat){ var s=Math.sin(lat*Math.PI/180); return (0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*NT; }
+  function smoothNear(lat, lng){
+    if (!tileUrl){ if (tileUrl===null){ tileUrl=''; fetch(omt.url).then(function(r){ return r.json(); }).then(function(j){ tileUrl=j.tiles[0]; }).catch(function(){ tileUrl=null; }); } return; }
+    var X=llX(lng), Y=llY(lat), kx=kxAt(lat), reach=1000*NT/(360*kx), want=[], ready=true;    // 1 km around the car
+    for (var x=Math.floor(X-reach); x<=Math.floor(X+reach); x++) for (var y=Math.floor(Y-reach); y<=Math.floor(Y+reach); y++) want.push([x,y]);
+    want.forEach(function(t){ var id=t.join('_'), e=tiles[id];
+      if (!e || (e.bad && performance.now()-e.t > 15000)) loadTile(t[0],t[1],id);
+      if (!tiles[id].lines && !tiles[id].bad) ready=false; });
+    if (!ready || (drawnAt && metres(drawnAt,[lng,lat]) < 300)) return;
+    var fs=[], M=360*kx/NT, r=1000/M;
+    want.forEach(function(t){ (tiles[t.join('_')].lines||[]).forEach(function(l){
+      if (l.b[0]>X+r || l.b[2]<X-r || l.b[1]>Y+r || l.b[3]<Y-r) return;
+      fs.push({type:'Feature', properties:{o:l.o, oneway:l.o, w:l.w, ramp:l.ramp}, geometry:{type:'LineString', coordinates:l.p}}); }); });
+    if (!fs.length && !smoothOn) return;                       // nothing usable: keep the plain roads
+    drawnAt=[lng,lat]; map.getSource('smooth').setData({type:'FeatureCollection',features:fs});
+    Object.keys(tiles).forEach(function(id){ var q=id.split('_'); if (Math.abs(q[0]-X)>4 || Math.abs(q[1]-Y)>4) delete tiles[id]; });
+    if (!smoothOn){ smoothOn=true; map.once('idle', swap); setTimeout(swap, 2500); }
+  }
+  function swap(){ if (ROADS.length===1) return; ROADS=['sr'];
+    TILED.forEach(function(a){ ['minor','mid','major'].forEach(function(k){ map.setLayoutProperty(a+k,'visibility','none'); }); }); }
+  function loadTile(x, y, id){
+    var e = tiles[id] = {t:performance.now()};
+    fetch(tileUrl.replace('{z}',14).replace('{x}',x).replace('{y}',y)).then(function(r){ if (r.status===404||r.status===204) return null; if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function(buf){
+      if (!buf || !buf.byteLength){ e.lines=[]; return; }
+      var raw=readRoads(buf), ext=raw.length?raw[0].ext:4096, lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+0.5)/NT)))*180/Math.PI, n=Math.PI*2/NT;
+      e.lines = smoothRoads(raw, 360*kxAt(lat)/NT/ext).map(function(l){ var b=[1e9,1e9,-1e9,-1e9];
+        l.p = l.p.map(function(q){ var gx=x+q[0]/ext, gy=y+q[1]/ext; b[0]=Math.min(b[0],gx); b[1]=Math.min(b[1],gy); b[2]=Math.max(b[2],gx); b[3]=Math.max(b[3],gy);
+          return [gx/NT*360-180, Math.atan(Math.sinh(Math.PI-gy*n))*180/Math.PI]; }); l.b=b; return l; });
+      e.raw = raw.length;
+    }).catch(function(){ e.bad=true; });
+  }
 
   // ---- navigation extras: light arrows along the road ahead, street name, tail lights ----
   var fx = null, path = null, pathT = 0, speed = 0, phase = 0, glow = 0, tick = 0, push = 0.3, pushTo = 0.3;   // push = accelerator, 0 lifted .. 1 hard
@@ -230,7 +430,7 @@
   function roadAhead(p, brg){
     var el = map.getContainer(), W = el.clientWidth, H = el.clientHeight, kx = kxAt(p[1]), lines = [];
     eachLine(map.queryRenderedFeatures([[W*0.12,H*0.04],[W*0.88,H]],{layers:ROADS}), function(l, pr){
-      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; });
+      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; }); m.ramp = pr.ramp===1;
       if (one !== -1) lines.push(m);
       if (one !== 1) lines.push(m.slice().reverse());
     });
@@ -242,7 +442,8 @@
         if (d > (first?4:1.6) || Math.hypot(B[0]-q[0],B[1]-q[1]) < 0.7) continue;
         var a = angDiff(Math.atan2(B[0]-A[0],B[1]-A[1])*180/Math.PI, dir);
         if (a > 42) continue;
-        if (a + d*4 < bs){ bs = a + d*4; best = {q:q, l:lines[i], k:k}; }
+        var sc = a + d*4 + (lines[i].ramp?14:0);           // straight on, unless we are already on the slip road
+        if (sc < bs){ bs = sc; best = {q:q, l:lines[i], k:k}; }
       }
       if (!best) break;
       if (first){ out.push(best.q); first = false; }

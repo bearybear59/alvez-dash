@@ -110,7 +110,14 @@
   seam(pMinor,'minor',MINOR,NAV?'#3a7ba3':'#2a3a4a',NAV?'#223040':'#4a5a6a');
   seam(pMid,'mid',MID,NAV?'#3a93c4':'#35506a',NAV?'#28394a':'#6d8296');
   seam(pMajor,'major',MAJOR,NAV?'#3fc0f5':'#3f7fa6',NAV?'#2f4356':'#9db6ca');
-  var ROADS = ['r-major','r1-major','r-mid','r1-mid','r-minor','r1-minor'];
+  // Bridges are laid over the roads they cross, edge first, so the edge runs on instead of opening into a crossing.
+  var UP = [], DOWN = [];
+  if (!NAV) [['u',['==','brunnel','tunnel']],['b',['all',['==','brunnel','bridge'],['!in','layer',2,3,4,5]]],['t',['all',['==','brunnel','bridge'],['in','layer',2,3,4,5]]]].forEach(function(u){
+    ['e','r'].forEach(function(part){ [pMinor,pMid,pMajor].forEach(function(p){ p[part].forEach(function(y){ var c=JSON.parse(JSON.stringify(y)); c.id=u[0]+c.id; c.filter=['all',u[1]].concat(y.filter.slice(1));
+      if (part==='e' && u[0]!=='u'){ var kd=y.id.split('-')[1]; c.paint={'line-color':'#05070a','line-width':mw((y.id[1]==='1'?SIDE[kd]:{minor:7,mid:9,major:11}[kd])+6, {minor:4.6,mid:6,major:7.6}[kd])}; }   // a dark gap shows which road is on top
+       (u[0]==='u'?DOWN:UP).push(c); }); }); }); });
+  if (!NAV) [pMinor,pMid,pMajor].forEach(function(p){ p.j.concat(p.e,p.r).forEach(function(y){ y.filter=['all',['!in','brunnel','bridge','tunnel']].concat(y.filter[0]==='all'?y.filter.slice(1):[y.filter]); }); });
+  var ROADS = ['r-major','r1-major','r-mid','r1-mid','r-minor','r1-minor'].concat(DOWN.concat(UP).map(function(y){ return y.id; }).filter(function(x){ return x[1]==='r'; }));
   var TILED = ['es-','rs-','e-','e1-','r-','r1-'];   // the plain roads above; in navigation the smooth ones take over once ready
   // Smooth roads (navigation): every road one colour, width carried by each road in metres (w), one-way sides capped by the median.
   function sw(max, cut, rim){
@@ -127,8 +134,8 @@
       filter:['in','class','wood','grass','park','scrub','meadow','forest'], paint:{'fill-color':'#0b1712','fill-opacity':0.6} },
     { id:'water', type:'fill', source:'omt', 'source-layer':'water', paint:{'fill-color':'#0a1c30'} },
   ].concat(NAV ? [{ id:'names', type:'line', source:'omt', 'source-layer':'transportation_name', minzoom:13,
-      paint:{'line-opacity':0,'line-width':4} }] : [], pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r,
-    NAV ? [smoothRoad('sje','#3bb0e6',1.2,0.9,'round'), smoothRoad('sjr','#2b3d50',1.2,0,'round'),
+      paint:{'line-opacity':0,'line-width':4} }] : [], DOWN, pMinor.j, pMid.j, pMajor.j, pMinor.e, pMid.e, pMajor.e, pMinor.r, pMid.r, pMajor.r,
+    UP, NAV ? [smoothRoad('sje','#3bb0e6',1.2,0.9,'round'), smoothRoad('sjr','#2b3d50',1.2,0,'round'),
            smoothRoad('se','#3bb0e6',0,0.9,'butt'), smoothRoad('sr','#2b3d50',0,0,'butt')] : []);   // glowing kerbs under the road surface
   // Buildings are quiet, low context: height capped so a tower can never hide the road.
   layers.push({ id:'bld', type:'fill-extrusion', source:'omt', 'source-layer':'building', minzoom:14,
@@ -170,6 +177,8 @@
   // Nearest road that runs the way the car is heading; returns the road's own direction too.
   // The opposite side of a divided road is never a match, however close the GPS puts us to it.
   var last = null;   // the line we were on: {p, b}
+  var lvl = 0;       // the level we are driving on
+  function lvOf(pr){ return pr.lv!=null ? Number(pr.lv) : levelOf(pr); }
   function snap(lng,lat,head,slow,known){
     var out={p:[lng,lat],b:null}, segs=[], kx=111320*Math.cos(lat*Math.PI/180), ky=110540;
     function off(p,b,q){ var r=b*Math.PI/180; return ((q[0]-p[0])*kx*Math.cos(r)-(q[1]-p[1])*ky*Math.sin(r)); }   // metres sideways of line p,b
@@ -177,7 +186,7 @@
       var pt=map.project([lng,lat]), R=Math.min(220, 45*Math.pow(2,ZOOM)/77800), bs=1e9;
       var fs=map.queryRenderedFeatures([[pt.x-R,pt.y-R],[pt.x+R,pt.y+R]],{layers:ROADS});
       for(var i=0;i<fs.length;i++){
-        var g=fs[i].geometry, one=Number(fs[i].properties.oneway)||0; if(!g) continue;
+        var g=fs[i].geometry, one=Number(fs[i].properties.oneway)||0, lv=lvOf(fs[i].properties); if(!g) continue;
         var lines = g.type==='LineString' ? [g.coordinates] : g.type==='MultiLineString' ? g.coordinates : [];
         for(var j=0;j<lines.length;j++){ var ln=lines[j];
           for(var k=0;k<ln.length-1;k++){
@@ -190,12 +199,14 @@
             if(one) segs.push({p:q,b:br});
             if(d>25 || (one && df>110)) continue;                  // against traffic: not our road
             var s=d+(slow?0.05:0.4)*df+(fs[i].properties.ramp===1?1.5:0)+(fs[i].properties.w?(11-fs[i].properties.w)*0.3:0);                            // a crossing street loses to the one we drive on
+            if(lv!==lvl) s+=2.5;                                    // GPS cannot tell a flyover from the street under it: stay on our level unless the other fits clearly better
             if(last && angDiff(last.b,br)<30 && Math.abs(off(last.p,last.b,q))<3) s-=5;   // stay on the line we were on
-            if(s<bs){ bs=s; out={p:q, b:(slow||df<30)?br:null, one:one}; }
+            if(s<bs){ bs=s; out={p:q, b:(slow||df<30)?br:null, one:one, lv:lv}; }
           }
         }
       }
       if(bs<1e9){
+        if (out.lv!==lvl){ window.__lvl=lvl=out.lv; area.redo=true; }
         last = out.b==null ? null : {p:out.p,b:out.b};
         var gap=99;
         if(out.one && out.b!=null) segs.forEach(function(z){ if(angDiff(z.b,out.b)>150){ var w=Math.abs(off(out.p,out.b,z.p)); if(w>3&&w<gap) gap=w; } });
@@ -234,6 +245,8 @@
   // rounded (never moving a road more than about 3 m). Done once per map tile, then only the roads nearby are drawn.
   var TW = {motorway:11,trunk:11,primary:11,secondary:9,tertiary:8,minor:6.5,service:5,living_street:6},
       OW = {motorway:7.5,trunk:7.5,primary:7.5,secondary:6.8,tertiary:6.5,minor:6,service:4.8,living_street:5.5};
+  // Roads are stacked: 0 on the ground, 1 and up on bridges and flyovers, below 0 in underpasses.
+  function levelOf(pr){ var n=Number(pr.layer)||0; return pr.brunnel==='bridge' ? Math.max(1,n) : pr.brunnel==='tunnel' ? Math.min(-1,n) : 0; }
   function readRoads(buf){          // just the road lines out of a vector tile
     var u = new Uint8Array(buf), td = new TextDecoder(), out = [], i = 0;
     function vi(){ var r=0, m=1, b; do { b=u[i++]; r+=(b&127)*m; m*=128; } while (b>127); return r; }
@@ -260,7 +273,7 @@
         i = geo[0]; var x=0,y=0,line=null,zz=function(){ var a=vi(); return a%2 ? -(a+1)/2 : a/2; };
         while (i < geo[1]){ var cmd=vi(), n=cmd>>3; cmd&=7;
           for (var a=0;a<n;a++){ if (cmd===7) break; x+=zz(); y+=zz();
-            if (cmd===1){ line=[]; out.push({c:pr['class'], o:pr.oneway===1?1:pr.oneway===-1?-1:0, ramp:pr.ramp===1, p:line, ext:ext}); }
+            if (cmd===1){ line=[]; out.push({c:pr['class'], o:pr.oneway===1?1:pr.oneway===-1?-1:0, ramp:pr.ramp===1, lv:levelOf(pr), p:line, ext:ext}); }
             var l=line[line.length-1]; if (!l||l[0]!==x||l[1]!==y) line.push([x,y]); } }
       });
       i = end;
@@ -290,7 +303,7 @@
     var at = index(), queue = lines.slice(), guard = 0;
     while (queue.length && guard++ < 60000){
       var l = queue.pop(); if (!l.p) continue;
-      var b = next(at, l, 1); if (!b || !b.tip || b.a>75 || b.l===l || b.l.w!==l.w || b.l.o!==l.o) continue;
+      var b = next(at, l, 1); if (!b || !b.tip || b.a>75 || b.l===l || b.l.w!==l.w || b.l.o!==l.o || b.l.lv!==l.lv) continue;
       var back = next(at, b.l, b.s>0 ? 0 : 1); if (!back || back.l!==l || back.k!==l.p.length-1) continue;
       var add = b.s>0 ? b.l.p : b.l.p.slice().reverse(), base = l.p.length-1;
       b.l.p.forEach(function(q){ var e=at.get(q[0]*100003+q[1]); for (var z=e.length-1;z>=0;z--) if (e[z][0]===b.l) e.splice(z,1); });
@@ -298,6 +311,8 @@
       b.l.p = null; queue.push(l);
     }
     lines = lines.filter(function(l){ return l.p; }); at = index();
+    // Where a flyover touches down it shares a point with the road it becomes. Roads that only pass over each other share none.
+    lines.forEach(function(l){ l.j=[0,1].map(function(end){ var q=l.p[end?l.p.length-1:0]; return (at.get(q[0]*100003+q[1])||[]).some(function(e){ return e[0].lv!==l.lv; }); }); });
     // 2. Drop points that are only rounding noise, but keep every point where roads meet.
     lines.forEach(function(l){ var out=[l.p[0]], from=0;
       for (var k=1;k<l.p.length;k++){ var e=at.get(l.p[k][0]*100003+l.p[k][1]);
@@ -312,8 +327,9 @@
       w.len = 0; for (var i=0,q=b.l.p[b.k];i<w.length;i++){ w.len+=dist(q,w[i]); q=w[i]; } return w; }); });
     lines.forEach(function(l,n){ l.q = round(ends[n][0], l.p, ends[n][1], M, l.ramp?8:6, cutOff(l.p[0]), cutOff(l.p[l.p.length-1])); });
     var done = lines.map(function(l,n){ return dense(peel(l.q, ends[n], M), 6/M); }), wide = widths(lines, ends, done, at, M);
-    return lines.map(function(l,n){ var a=cutOff(l.p[0]), b=cutOff(l.p[l.p.length-1]); done[n].forEach(function(q,k){ q[2]=wide[n][k]; });
-      return { o:l.o, w:l.w, ramp:l.ramp?1:0, capA:!a&&!ends[n][0].host, capB:!b&&!ends[n][1].host, p:trim(done[n], a, b) }; });
+    var roof = roofs(lines, done, M, at);
+    return lines.map(function(l,n){ var a=cutOff(l.p[0]), b=cutOff(l.p[l.p.length-1]); done[n].forEach(function(q,k){ q[2]=wide[n][k]; q[3]=roof[n][k]; });
+      return { o:l.o, w:l.w, ramp:l.ramp?1:0, lv:l.lv, jA:l.j[0]&&!a, jB:l.j[1]&&!b, capA:!a&&!ends[n][0].host, capB:!b&&!ends[n][1].host, p:trim(done[n], a, b) }; });
     // Past the tile edge a road's next bend is unknown, so keep only a few metres there; the next tile draws the rest.
     function trim(P, a, b){ var lo=-8/M, hi=ext+8/M;
       function inside(A,B){ var t0=0, t1=1;             // which part of a straight piece lies in the tile (plus the margin)
@@ -321,11 +337,24 @@
           var u=(lo-A[k])/d, v=(hi-A[k])/d; t0=Math.max(t0,Math.min(u,v)); t1=Math.min(t1,Math.max(u,v)); }
         return t0<t1 ? [t0,t1] : null; }
       function cut(P){ for (var z=P.length-1; z>0; z--){ var A=P[z-1], B=P[z], t=inside(A,B); if (!t) continue;
-          return t[1]>=1 ? P.slice(0,z+1) : P.slice(0,z).concat([[A[0]+(B[0]-A[0])*t[1],A[1]+(B[1]-A[1])*t[1],B[2]]]); }
+          return t[1]>=1 ? P.slice(0,z+1) : P.slice(0,z).concat([[A[0]+(B[0]-A[0])*t[1],A[1]+(B[1]-A[1])*t[1],B[2],B[3]]]); }
         return P; }
       if (b) P=cut(P); if (a) P=cut(P.slice().reverse()).reverse(); return P; }
   }
   function dense(P, step){ var out=[P[0].slice()]; for (var i=1;i<P.length;i++){ var a=P[i-1], b=P[i], n=Math.ceil(dist(a,b)/step); for (var k=1;k<=n;k++) out.push([a[0]+(b[0]-a[0])*k/n, a[1]+(b[1]-a[1])*k/n]); } return out; }
+  // Which parts of a raised road run along above a lower one (an elevated toll road over a street), rather than just crossing it.
+  function roofs(lines, done, M, at){
+    var touch=lines.map(function(l){ var t=[]; l.p.forEach(function(q){ (at.get(q[0]*100003+q[1])||[]).forEach(function(e){ if (e[0]!==l && e[0].lv!==l.lv) t.push([e[0],q]); }); }); return t; });
+    var grid=new Map(), C=16/M;
+    if (!lines.some(function(l){ return l.lv>0; })) return done.map(function(P){ return P.map(function(){ return 0; }); });
+    done.forEach(function(P,n){ for (var i=0;i<P.length-1;i++){ var id=Math.floor((P[i][0]+P[i+1][0])/2/C)*9973+Math.floor((P[i][1]+P[i+1][1])/2/C), g=grid.get(id); if (!g) grid.set(id,g=[]); g.push([n,i]); } });
+    return done.map(function(P,n){ var l=lines[n]; if (l.lv<1) return P.map(function(){ return 0; });
+      return P.map(function(q,i){ var A=P[Math.max(0,i-1)], B=P[Math.min(P.length-1,i+1)], L=dist(A,B)||1, dx=(B[0]-A[0])/L, dy=(B[1]-A[1])/L, cx=Math.floor(q[0]/C), cy=Math.floor(q[1]/C), hit=0;
+        for (var gx=cx-1;gx<=cx+1&&!hit;gx++) for (var gy=cy-1;gy<=cy+1&&!hit;gy++) (grid.get(gx*9973+gy)||[]).forEach(function(e){
+          var o=lines[e[0]]; if (hit || o.lv>=l.lv || o.lv<0 || touch[n].some(function(t){ return t[0]===o && dist(t[1],q)*M<70; })) return; var U=done[e[0]][e[1]], V=done[e[0]][e[1]+1], G=dist(U,V)||1;
+          if (Math.abs((V[0]-U[0])/G*dx+(V[1]-U[1])/G*dy)>0.9 && dist(nearestOnSeg(q,U,V),q)*M<(l.w+o.w)/2-1) hit=1; });
+        return hit; }); });
+  }
   // How wide each road is at every point: never wider than the road it is laid over, slimmer where a neighbour runs close
   // beside it so the median stays open, and always changing gradually.
   function widths(lines, ends, done, at, M){
@@ -343,7 +372,7 @@
         var w=l.w; if (S[i]<=a) w=Math.min(w,ends[n][0].host.w); if (T-S[i]<=b) w=Math.min(w,ends[n][1].host.w);
         var A=P[Math.max(0,i-1)], B=P[Math.min(P.length-1,i+1)], L=dist(A,B)||1, dx=(B[0]-A[0])/L, dy=(B[1]-A[1])/L, cx=Math.floor(P[i][0]/C), cy=Math.floor(P[i][1]/C);
         for (var gx=cx-1;gx<=cx+1;gx++) for (var gy=cy-1;gy<=cy+1;gy++) (grid.get(gx*9973+gy)||[]).forEach(function(e){
-          if (e[0]===n) return; var U=done[e[0]][e[1]], V=done[e[0]][e[1]+1], G=dist(U,V)||1;
+          if (e[0]===n || lines[e[0]].lv!==l.lv) return; var U=done[e[0]][e[1]], V=done[e[0]][e[1]+1], G=dist(U,V)||1;
           if (Math.abs((V[0]-U[0])/G*dx+(V[1]-U[1])/G*dy) < 0.93) return;
           var d=dist(nearestOnSeg(P[i],U,V),P[i])*M; if (d<6.8 || d>l.w+3) return;                       // closer than this they are one surface anyway, so keep full width
           for (k=0;k<meets[n].length;k++) if (meets[n][k][0]===e[0] && dist(meets[n][k][1],P[i])*M<45) return;   // these two are joining, not running side by side
@@ -423,7 +452,7 @@
     var fs=[], M=360*kx/NT, r=1000/M;
     want.forEach(function(t){ (tiles[t.join('_')].lines||[]).forEach(function(l){
       if (l.b[0]>X+r || l.b[2]<X-r || l.b[1]>Y+r || l.b[3]<Y-r) return;
-      fs.push({type:'Feature', properties:{o:l.o, oneway:l.o, w:l.w, ramp:l.ramp}, geometry:{type:'LineString', coordinates:l.p}}); }); });
+      fs.push({type:'Feature', properties:{o:l.o, oneway:l.o, w:l.w, ramp:l.ramp, lv:l.lv, j:(l.jA?1:0)+(l.jB?2:0)}, geometry:{type:'LineString', coordinates:l.p}}); }); });
     if (!fs.length && !smoothOn) return;                       // nothing usable: keep the plain roads
     drawnAt=[lng,lat]; map.getSource('smooth').setData({type:'FeatureCollection',features:fs});
     Object.keys(tiles).forEach(function(id){ var q=id.split('_'); if (Math.abs(q[0]-X)>4 || Math.abs(q[1]-Y)>4) delete tiles[id]; });
@@ -437,22 +466,41 @@
     var kx=kxAt(lat), u=NT/(360*kx), r=head*Math.PI/180, X=llX(lng)+Math.sin(r)*75*u, Y=llY(lat)-Math.cos(r)*75*u;      // looks further ahead than behind
     if (area.at && !area.redo && area.stamp===drawnAt && Math.hypot(X-area.at[0],Y-area.at[1]) < 60*u) return; area.redo=false;
     var t0=performance.now(), N=area.px, k=1/(area.res*u), half=N/2/k, x0=X-half, y0=Y-half, a=area.a, g=a.getContext('2d');
-    g.setTransform(1,0,0,1,0,0); g.fillStyle='#000'; g.fillRect(0,0,N,N); g.fillStyle='#fff';
-    var m=1/area.res, seen=15*u;
+    g.setTransform(1,0,0,1,0,0); g.globalCompositeOperation='source-over'; g.fillStyle='#000'; g.fillRect(0,0,N,N); g.globalCompositeOperation='lighter';
+    // Red holds the ground, green the first level above it, blue everything higher. The second picture marks where a road
+    // changes level (the two are drawn as one there: red for ground-first, green for the next) and decks that cover a road lengthwise (blue).
+    var z=area.z.getContext('2d'), Z=area.z.width/N;
+    var m=1/area.res, seen=15*u, here=[], LV=[], low=false;
     for (var id in tiles) (tiles[id].lines||[]).forEach(function(l){
       if (l.b[0]>X+half+seen||l.b[2]<X-half-seen||l.b[1]>Y+half+seen||l.b[3]<Y-half-seen) return;
+      here.push(l); if (l.lv<0) low=true; if (l.lv>0 && LV.indexOf(l.lv)<0) LV.push(l.lv); });
+    LV.sort(); if (low && LV.length>1 && lvl>=0){ var cx=llX(lng), cy=llY(lat), near=function(f){ var d=1e9; here.forEach(function(l){ if (f(l)) for (var i=0;i<l.g.length;i+=3) d=Math.min(d,Math.hypot(l.g[i]-cx,l.g[i+1]-cy)); }); return d; };
+      low = near(function(l){ return l.lv<0; }) < near(function(l){ return l.lv>LV[0]; }); }
+    area.low=low;             // three levels at a time: the underpass or the top flyover gives way, whichever is further off
+    var stack = low || LV.length>0;
+    if (stack || area.zUsed){ z.setTransform(1,0,0,1,0,0); z.globalCompositeOperation='source-over'; z.fillStyle='#000'; z.fillRect(0,0,area.z.width,area.z.width); z.globalCompositeOperation='lighter'; z.setTransform(Z,0,0,Z,0,0); z.lineCap='round'; } area.zUsed=stack;
+    if (!stack) g.globalCompositeOperation='source-over';
+    here.forEach(function(l){ if (l.lv<0 && !low) return; var ch=low?(l.lv<0?0:l.lv<1?1:2):l.lv<1?0:LV.indexOf(l.lv)>0?2:1; g.fillStyle=['#f00','#0f0','#00f'][ch];
       var G=l.g, n=G.length/3, L=[], R=[], i;
       for (i=0;i<n;i++){ var x=(G[i*3]-x0)*k, y=(G[i*3+1]-y0)*k, p=Math.max(0,i-1)*3, q=Math.min(n-1,i+1)*3, dx=G[q]-G[p], dy=G[q+1]-G[p+1], d=Math.hypot(dx,dy)||1, wd=ownWidth(G[i*3],G[i*3+1],G[i*3+2],dx,dy), w=wd?(wd+0.9)/2*m:0;
+        if (i===0&&l.jA || i===n-1&&l.jB){ var s=i?1:-1, ex=x+dx/d*s*6*m, ey=y+dy/d*s*6*m;                                      // run a little past the joint, so the two overlap
+          z.strokeStyle=ch===2?'#0f0':'#f00'; if (ch) { z.lineWidth=(wd+7)*m; z.beginPath(); z.moveTo(x-dx/d*s*9*m,y-dy/d*s*9*m); z.lineTo(x+dx/d*s*9*m,y+dy/d*s*9*m); z.stroke(); }
+          g.beginPath(); g.moveTo(x-dy/d*w,y+dx/d*w); g.lineTo(ex-dy/d*w,ey+dx/d*w); g.lineTo(ex+dy/d*w,ey-dx/d*w); g.lineTo(x+dy/d*w,y-dx/d*w); g.fill(); }
         L.push(x-dy/d*w, y+dx/d*w); R.push(x+dy/d*w, y-dx/d*w); }
       for (i=0;i<n-1;i++){ g.beginPath(); g.moveTo(L[i*2],L[i*2+1]); g.lineTo(L[i*2+2],L[i*2+3]); g.lineTo(R[i*2+2],R[i*2+3]); g.lineTo(R[i*2],R[i*2+1]); g.fill(); }
+      if (l.lv>lvl && l.f.indexOf(1)>=0){ z.fillStyle='#00f'; z.beginPath(); for (i=0;i<n-1;i++) { var ux=G[i*3+3]-G[i*3], uy=G[i*3+4]-G[i*3+1]; if ((l.f[i]||l.f[i+1]) && Math.abs(ux*Math.sin(r)-uy*Math.cos(r))>0.8*Math.hypot(ux,uy)) quad(z,i); }   /* only above the street we are driving on */ z.fill('nonzero'); z.strokeStyle='#00f'; z.lineWidth=5*m; z.stroke(); }
+      function quad(c,i){ var a=[L[i*2],L[i*2+1],L[i*2+2],L[i*2+3],R[i*2+2],R[i*2+3],R[i*2],R[i*2+1]], o=(a[2]-a[0])*(a[7]-a[1])-(a[3]-a[1])*(a[6]-a[0]);      // all turned the same way, so overlaps add up instead of cancelling
+        if (o>=0){ c.moveTo(a[0],a[1]); c.lineTo(a[2],a[3]); c.lineTo(a[4],a[5]); c.lineTo(a[6],a[7]); } else { c.moveTo(a[0],a[1]); c.lineTo(a[6],a[7]); c.lineTo(a[4],a[5]); c.lineTo(a[2],a[3]); } c.closePath(); }
       [l.capA?0:-1, l.capB?n-1:-1].forEach(function(e){ if (e<0 || (own && ownW && !ownWidth(G[e*3],G[e*3+1],G[e*3+2],G[Math.min(n-1,e+1)*3]-G[Math.max(0,e-1)*3],G[Math.min(n-1,e+1)*3+1]-G[Math.max(0,e-1)*3+1]))) return; g.beginPath(); g.arc((G[e*3]-x0)*k,(G[e*3+1]-y0)*k,(Math.min(6,G[e*3+2])-0.4)/2*m,0,7); g.fill(); });
     });
+    g.globalCompositeOperation='source-over';
+    if (stack){ z.setTransform(1,0,0,1,0,0); z.globalCompositeOperation='source-over'; z.filter='blur('+(2*m*Z).toFixed(2)+'px)'; z.drawImage(area.z,0,0); z.filter='none'; }
     // Soften, sharpen, soften again: the first pass rounds corners and closes slivers, the second gives an even edge to draw from.
     var h=area.b.getContext('2d'); h.filter='blur('+(0.95*m).toFixed(2)+'px) contrast('+(2/area.res).toFixed(1)+')'; h.drawImage(a,0,0);
     g.filter='blur('+(0.8*m).toFixed(2)+'px)'; g.drawImage(area.b,0,0); g.filter='none';
     area.at=[X,Y]; area.stamp=drawnAt; area.box=[x0/NT,y0/NT,2*half/NT]; area.dirty=true; area.dirtyV=(area.dirtyV||0)+1; map.triggerRepaint();
-    area.ms=(area.ms||[]).concat(performance.now()-t0).slice(-4);
-    if (N===1536 && area.ms.length===4 && Math.min.apply(null,area.ms)>45){ area.px=1024; area.res=0.36; area.ms=[]; area.a.width=area.a.height=area.b.width=area.b.height=1024; area.at=null; paintArea(lat,lng,head); }   // slow box: smaller patch, same sharpness
+    area.n=(area.n||0)+1; area.ms=(area.ms||[]).concat(performance.now()-t0).slice(-4);
+    if (N===1536 && area.ms.length===4 && Math.min.apply(null,area.ms)>45){ area.px=1024; area.res=0.36; area.ms=[]; area.a.width=area.a.height=area.b.width=area.b.height=1024; area.z.width=area.z.height=384; area.at=null; paintArea(lat,lng,head); }   // slow box: smaller patch, same sharpness
   }
   // The road we are on takes the width the camera measures; every other road keeps the map's.
   var VIS = qs.get('vision') === '1', own = null, ownW = 0;
@@ -470,14 +518,19 @@
       var P=this.P=gl.createProgram();
       gl.attachShader(P,sh(gl.VERTEX_SHADER,'#version 300 es\nin vec2 a; uniform mat4 m; out vec2 v; void main(){ v=a; gl_Position=m*vec4(a,0.,1.); }'));
       gl.attachShader(P,sh(gl.FRAGMENT_SHADER,'#version 300 es\nprecision highp float; in vec2 v; uniform sampler2D t; out vec4 o;'
-        +'void main(){ float f=texture(t,v).r; vec2 e=min(v,1.-v); f*=smoothstep(0.,.04,min(e.x,e.y)); float w=max(fwidth(f)*.75,.004);'
-        +' float on=smoothstep(.5-w,.5+w,f), face=smoothstep(.71-w,.71+w,f), glow=smoothstep(.02,.5,f)*.25*(1.-on);'
-        +' vec3 c=mix(vec3(.231,.69,.902),vec3(.169,.239,.314),face); o=vec4(c*on+vec3(.1,.5,.8)*glow, on+glow*.6); }'));
+        +'uniform sampler2D s; uniform float low; const vec3 G=vec3(.169,.239,.314), B=vec3(.231,.69,.902); float fx(float f){ return max(fwidth(f)*.75,.004); }'
+        +'vec4 over(vec4 b,float f,float dim,float gone){ float w=fx(f), on=smoothstep(.5-w,.5+w,f), face=smoothstep(.71-w,.71+w,f), keep=1.-gone, glow=smoothstep(.02,.5,f)*.25*(1.-on)*keep;'
+        +' float sh=.6*smoothstep(.0,.45,f)*b.a*keep; vec3 c=mix(B,G,face)*dim; float a=on*keep;'                         // a raised road darkens what is under it, then covers it
+        +' return vec4(c*a+b.rgb*(1.-sh)*(1.-a)+vec3(.1,.5,.8)*glow*dim*(1.-b.a), a+b.a*(1.-a)+glow*.6*(1.-b.a)); }'
+        +'void main(){ vec2 e=min(v,1.-v); float d=smoothstep(0.,.04,min(e.x,e.y)); vec3 f=texture(t,v).rgb*d, j=texture(s,v).rgb; vec4 o0=vec4(0.);'
+        +' float j1=smoothstep(.25,.75,j.r), j2=smoothstep(.25,.75,j.g), gone=smoothstep(.1,.9,j.b), dm=mix(1.,.5,low), m1=max(f.r,f.g);'
+        +' vec4 c=mix(over(over(o0,f.r,dm,0.),f.g,1.,gone*(1.-low)),over(o0,m1,mix(1.,mix(.5,1.,smoothstep(.3,.7,f.g)),low),0.),j1);'
+        +' o=mix(over(c,f.b,1.,gone),over(o0,max(m1,f.b),1.,0.),j2); }'));
       gl.linkProgram(P); if (!gl.getProgramParameter(P,gl.LINK_STATUS)) throw new Error('link');
       this.B=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,this.B); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,0,1,0,0,1,1,1]),gl.STATIC_DRAW);
       this.V=gl.createVertexArray(); gl.bindVertexArray(this.V); var L=gl.getAttribLocation(P,'a'); gl.enableVertexAttribArray(L); gl.vertexAttribPointer(L,2,gl.FLOAT,false,0,0); gl.bindVertexArray(null);
-      this.T=gl.createTexture(); this.U=gl.getUniformLocation(P,'m'); area.aniso=gl.getExtension('EXT_texture_filter_anisotropic');
-      ['a','b'].forEach(function(k){ area[k]=document.createElement('canvas'); area[k].width=area[k].height=area.px; });
+      this.T=gl.createTexture(); this.Z=gl.createTexture(); this.U=gl.getUniformLocation(P,'m'); this.St=gl.getUniformLocation(P,'t'); this.Ss=gl.getUniformLocation(P,'s'); this.Lo=gl.getUniformLocation(P,'low'); area.aniso=gl.getExtension('EXT_texture_filter_anisotropic');
+      ['a','b'].forEach(function(k){ area[k]=document.createElement('canvas'); area[k].width=area[k].height=area.px; }); area.z=document.createElement('canvas'); area.z.width=area.z.height=512;
       area.ok = 'filter' in area.b.getContext('2d');
     }catch(e){ area.ok=false; area.err=String(e); } },
     render:function(gl, M){ if (!area.box || VIS && Vision.state.fade>0.98) return;
@@ -487,8 +540,11 @@
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
         if (area.aniso) gl.texParameterf(gl.TEXTURE_2D,area.aniso.TEXTURE_MAX_ANISOTROPY_EXT,4); }
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,this.Z);
+      if (area.dirtyZ!==area.dirtyV){ area.dirtyZ=area.dirtyV; gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,area.z); ['MIN','MAG'].forEach(function(x){ gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+x+'_FILTER'],gl.LINEAR); }); ['S','T'].forEach(function(x){ gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_WRAP_'+x],gl.CLAMP_TO_EDGE); }); }
+      gl.activeTexture(gl.TEXTURE0);
       var b=area.box, q=new Float32Array(16); for (var i=0;i<4;i++){ q[i]=M[i]*b[2]; q[4+i]=M[4+i]*b[2]; q[8+i]=M[8+i]; q[12+i]=M[i]*b[0]+M[4+i]*b[1]+M[12+i]; }   // relative to the patch: no jitter
-      gl.useProgram(this.P); gl.uniformMatrix4fv(this.U,false,q); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.P); gl.uniform1i(this.St,0); gl.uniform1i(this.Ss,1); gl.uniform1f(this.Lo,area.low?1:0); gl.uniformMatrix4fv(this.U,false,q); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       gl.bindVertexArray(this.V); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); gl.bindVertexArray(null); } }; }
   function swap(){ if (ROADS.length===1) return; ROADS=['sr'];
     if (area.ok && area.box){ ['sje','sjr','se'].forEach(function(k){ map.setLayoutProperty(k,'visibility','none'); }); map.setPaintProperty('sr','line-opacity',0); }
@@ -498,9 +554,9 @@
     fetch(tileUrl.replace('{z}',14).replace('{x}',x).replace('{y}',y)).then(function(r){ if (r.status===404||r.status===204) return null; if (!r.ok) throw 0; return r.arrayBuffer(); }).then(function(buf){
       if (!buf || !buf.byteLength){ e.lines=[]; return; }
       var raw=readRoads(buf), ext=raw.length?raw[0].ext:4096, lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+0.5)/NT)))*180/Math.PI, n=Math.PI*2/NT;
-      e.lines = smoothRoads(raw, 360*kxAt(lat)/NT/ext).map(function(l){ var b=[1e9,1e9,-1e9,-1e9]; l.g=[];
+      e.lines = smoothRoads(raw, 360*kxAt(lat)/NT/ext).map(function(l){ var b=[1e9,1e9,-1e9,-1e9]; l.g=[]; l.f=[];
         l.p = l.p.map(function(q){ var gx=x+q[0]/ext, gy=y+q[1]/ext; b[0]=Math.min(b[0],gx); b[1]=Math.min(b[1],gy); b[2]=Math.max(b[2],gx); b[3]=Math.max(b[3],gy);
-          l.g.push(gx,gy,q[2]); return [gx/NT*360-180, Math.atan(Math.sinh(Math.PI-gy*n))*180/Math.PI]; }); l.b=b; return l; });
+          l.g.push(gx,gy,q[2]); l.f.push(q[3]||0); return [gx/NT*360-180, Math.atan(Math.sinh(Math.PI-gy*n))*180/Math.PI]; }); l.b=b; return l; });
       e.raw = raw.length;
     }).catch(function(){ e.bad=true; });
   }
@@ -530,11 +586,11 @@
   function roadAhead(p, brg){
     var el = map.getContainer(), W = el.clientWidth, H = el.clientHeight, kx = kxAt(p[1]), lines = [];
     eachLine(map.queryRenderedFeatures([[W*0.12,H*0.04],[W*0.88,H]],{layers:ROADS}), function(l, pr){
-      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; }); m.ramp = pr.ramp===1; m.w = pr.w||7;
+      var one = Number(pr.oneway)||0, m = l.map(function(c){ return [(c[0]-p[0])*kx,(c[1]-p[1])*KY]; }); m.ramp = pr.ramp===1; m.w = pr.w||7; m.lv = lvOf(pr);
       if (one !== -1) lines.push(m);
-      if (one !== 1){ var z = m.slice().reverse(); z.ramp = m.ramp; z.w = m.w; lines.push(z); }
+      if (one !== 1){ var z = m.slice().reverse(); z.ramp = m.ramp; z.w = m.w; z.lv = m.lv; lines.push(z); }
     });
-    var at = [0,0], dir = brg, out = [], len = 0, first = true;
+    var at = [0,0], dir = brg, out = [], len = 0, first = true, on = lvl;
     for (var n=0; n<40 && len<85; n++){
       var best = null, bs = 1e9;
       for (var i=0;i<lines.length;i++) for (var k=0;k<lines[i].length-1;k++){
@@ -542,11 +598,13 @@
         if (d > (first?4:1.6) || Math.hypot(B[0]-q[0],B[1]-q[1]) < 0.7) continue;
         var a = angDiff(Math.atan2(B[0]-A[0],B[1]-A[1])*180/Math.PI, dir);
         if (a > 42) continue;
+        if (lines[i].lv !== on){ var z0=lines[i][0], z1=lines[i][lines[i].length-1]; if (!first && Math.min(Math.hypot(q[0]-z0[0],q[1]-z0[1]),Math.hypot(q[0]-z1[0],q[1]-z1[1])) > 30) continue; a += 12; }
         var sc = a + d*4 + (lines[i].ramp?14:0) + (11-lines[i].w)*3;           // straight on, unless we are already on the slip road
         if (sc < bs){ bs = sc; best = {q:q, l:lines[i], k:k}; }
       }
       if (!best) break;
       if (first){ out.push(best.q); first = false; }
+      on = best.l.lv;
       for (var j=best.k+1; j<best.l.length && len<85; j++){
         var o = out[out.length-1], c = best.l[j], s = Math.hypot(c[0]-o[0],c[1]-o[1]);
         if (s < 0.2) continue;

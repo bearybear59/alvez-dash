@@ -626,7 +626,7 @@
   function visFix(lat,lng,brg,kmh,age){ fix={lat:lat,lng:lng,b:(brg==null||isNaN(brg)||brg<0)?null:brg,v:(kmh||0)/3.6,t:performance.now()-Math.min(2500,age||0)}; visStart(); }
   function visStart(){ if (visAt || window.__rig) return; visAt=performance.now(); requestAnimationFrame(visLoop); }
   function visLoop(t){ requestAnimationFrame(visLoop); var dt=(t-visAt)/1000; if (dt<0.045) return; visAt=t; dt=Math.min(0.2,dt);
-    try{ Vision.tick(dt); visMove(t,dt); aim(); }catch(e){ window.__err=String(e.stack||e); } map.triggerRepaint(); }
+    try{ Vision.tick(dt); visMove(t,dt); }catch(e){ window.__err=String(e.stack||e); } map.triggerRepaint(); }
   function visMove(t,dt){ if (!fix || !map.isStyleLoaded() && !cur) return; var st=Vision.state, kx=kxAt(fix.lat), v=st.fade>0.5?st.speed:fix.v; if (st.fade<0.05){ st.L=st.R=3.4; if (own){ own=null; ownW=0; area.redo=true; } }
     if (!map.getLayer('area') && map.getLayer('bld')) map.addLayer(areaLayer(),'bld'); if (!map.getLayer('vision')) map.addLayer(Vision.layer(carAt));
     var hb=brgNow==null?(fix.b==null?map.getBearing():fix.b):brgNow, r=hb*Math.PI/180, ahead=Math.min(40,fix.v*Math.min(2.5,(t-fix.t)/1000)), fr=(fix.b==null?hb:fix.b)*Math.PI/180;
@@ -654,9 +654,8 @@
     if (!window.__pt || performance.now()-window.__pt>400){ window.__pt=performance.now(); var nx=roadAhead(s.p,b); if (nx){ backfill(nx,b,26); own=nx; } streetName(s.p,b); }
     var w=st.half*2; if (!ownW || Math.abs(w-ownW)>0.4){ ownW=w; area.redo=true; } paintArea(lat,lng,b);
     visC={p:null,kx:kx,b:r}; var C=visC.p=[s.p[0]-Math.cos(r)*st.off/kx, s.p[1]+Math.sin(r)*st.off/KY]; Vision.path(own && own.pts.map(function(q){ var e=q[0]+(own.o[0]-C[0])*kx, n=q[1]+(own.o[1]-C[1])*KY; return [e*Math.cos(r)-n*Math.sin(r), e*Math.sin(r)+n*Math.cos(r)]; }));
-    map.jumpTo({center:[s.p[0]-Math.cos(r)*st.off/kx, s.p[1]+Math.sin(r)*st.off/KY], zoom:ZOOM, pitch:PITCH, bearing:b, offset:[0, map.getContainer().clientHeight*(CARY-0.5)]}); map.triggerRepaint(); aim(); };
+    map.jumpTo({center:[s.p[0]-Math.cos(r)*st.off/kx, s.p[1]+Math.sin(r)*st.off/KY], zoom:ZOOM, pitch:PITCH, bearing:b, offset:[0, map.getContainer().clientHeight*(CARY-0.5)]}); map.triggerRepaint(); };
   // the Alvez turns against the road: front end swings, tail stays near its place
-  function aim(){ if (!VIS) return; var h=Vision.state.head||0, c=document.getElementById('car'); c.style.transformOrigin='50% 78%'; c.style.transform='translateX(-50%) skewX('+(-h*57.3*1.05).toFixed(2)+'deg) rotate('+(h*57.3*.42).toFixed(2)+'deg)'; }
   // Demo motion for browser/no-GPS; the app calls setPos() once it has a fix.
   var pts=[[106.8451,-6.2180],[106.8457,-6.2171],[106.8462,-6.2162],[106.8470,-6.2154],[106.8479,-6.2147]];
   var i=0,f=0, demo=setInterval(function(){

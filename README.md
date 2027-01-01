@@ -11,3 +11,5 @@ Unofficial and made for one car. Not connected with Wuling. Set it up only while
 Weather data by [Open-Meteo.com](https://open-meteo.com/). Font: Sora (SIL Open Font License).
 
 Vision Test uses [ncnn](https://github.com/Tencent/ncnn) (BSD 3-Clause, Tencent) and [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) models and sample picture (Apache 2.0, Megvii).
+
+Map and lane counts: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, Open Database License; map tiles by OpenMapTiles and OpenFreeMap. `lanes.bin` inside the app is a database made from OpenStreetMap (Jakarta, Bekasi, Cikarang, January 2027) and is available under the same licence.
